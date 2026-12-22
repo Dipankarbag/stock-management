@@ -1,3 +1,51 @@
+
+Gemini
+New chat
+Library
+Images
+Scheduled
+Customise
+
+More
+New notebook
+Item By Buy Update
+Conversation with Gemini
+is my purana kucbhi change mot krana .only addon karna hai user panal py oder ki jaga py catgery by oder hona cheey..file diyaa ho ful code bana do
+
+Aapne abhi tak file attach nahi ki hai ya code paste nahi kiya hai.
+
+Kripya apna pura code yahan paste kar dein ya file upload kar dein, taaki main aapke purane code mein bina koi badlaav kiye user panel par category-wise order add karke full updated code bana saku.
+
+Your HTML file is ready
+
+HTML icon
+stock
+ HTML 
+Aapke purane stock.html code mein bina kisi aur cheez ko badle User Panel -> Page 3: Requisition Cart par category-wise order add kar diya gaya hai.
+
+Kya Add Hua Hai
+Category Dropdown (#cartCategorySelect): Requisition Cart form mein Select Item se pehle ek category filter dropdown add kiya gaya hai (-- All Categories -- aur inventory ki saari categories).
+
+Filtered Item List (populateUserItemDropdown): Category change karte hi Select Item dropdown sirf usi category ke items dikhata hai, aur ALL select karne par saare items wapas aa jaate hain.
+
+Auto-Refresh Preservation (renderAll): Har 3 second ke fetchAppState() polling ke dauran aapki selected category aur selected item reset nahi honge.
+
+
+stock.html
+2 / 2
+
+Limit reached. Resets at 11:35 PM
+Limit reached · Resets at 11:35 PM
+See usage
+Upgrade
+
+
+
+
+
+Gemini is AI and can make mistakes.
+
+Analysing
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -321,7 +369,14 @@
                                 <div class="p-2 bg-blue-100 text-blue-600 rounded-xl mr-2.5 shadow-sm"><i class="fa-solid fa-cart-plus"></i></div> Submit Multiple Items Requisition Cart
                             </h2>
                             
-                            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end bg-slate-50/80 p-4 rounded-2xl border border-gray-200 mb-4 shadow-inner">
+                            <div class="grid grid-cols-1 md:grid-cols-5 gap-4 items-end bg-slate-50/80 p-4 rounded-2xl border border-gray-200 mb-4 shadow-inner">
+                                <div>
+                                    <label class="block text-[11px] font-semibold text-gray-600 uppercase mb-1">Category</label>
+                                    <select id="cartCategorySelect" onchange="handleCartCategoryChange()" class="w-full bg-white border border-gray-300 rounded-xl p-2.5 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-sm">
+                                        <option value="ALL" selected>-- All Categories --</option>
+                                    </select>
+                                </div>
+
                                 <div class="md:col-span-2">
                                     <label class="block text-[11px] font-semibold text-gray-600 uppercase mb-1">Select Item</label>
                                     <select id="cartItemSelect" class="w-full bg-white border border-gray-300 rounded-xl p-2.5 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-sm">
@@ -1957,18 +2012,42 @@
             }
         }
 
-        function populateUserItemDropdown() {
+        function populateCartCategoryDropdown() {
+            const catSelect = document.getElementById('cartCategorySelect');
+            if (!catSelect) return;
+            const currentCat = catSelect.value || 'ALL';
+            const categories = [...new Set(inventory.map(i => i.category).filter(Boolean))].sort();
+            let optionsHtml = '<option value="ALL" ' + (currentCat === 'ALL' ? 'selected' : '') + '>-- All Categories --</option>';
+            categories.forEach(cat => {
+                const isSelected = currentCat === cat ? 'selected' : '';
+                optionsHtml += '<option value="' + cat + '" ' + isSelected + '>' + cat + '</option>';
+            });
+            catSelect.innerHTML = optionsHtml;
+            catSelect.value = categories.includes(currentCat) ? currentCat : 'ALL';
+        }
+
+        function handleCartCategoryChange() {
+            populateUserItemDropdown(true);
+        }
+
+        function populateUserItemDropdown(resetSelection = false) {
+            populateCartCategoryDropdown();
             const select = document.getElementById('cartItemSelect');
+            const catSelect = document.getElementById('cartCategorySelect');
             if(!select) return;
-            const currentSelected = select.value;
+            const selectedCat = catSelect ? catSelect.value : 'ALL';
+            const currentSelected = resetSelection ? '' : select.value;
+            const filteredInventory = inventory.filter(i => selectedCat === 'ALL' || i.category === selectedCat);
             let optionsHtml = '<option value="" disabled ' + (!currentSelected ? 'selected' : '') + '>-- Choose Item --</option>';
-            inventory.forEach(i => {
+            filteredInventory.forEach(i => {
                 const itemId = i.item_id !== undefined ? i.item_id : i.id;
                 const isSelected = String(currentSelected) === String(itemId) ? 'selected' : '';
                 optionsHtml += '<option value="' + itemId + '" ' + isSelected + '>' + i.name + ' (' + i.category + ') - Available: ' + i.current + ' ' + (i.unit || 'pcs') + '</option>';
             });
             select.innerHTML = optionsHtml;
-            if(currentSelected) select.value = currentSelected;
+            if(currentSelected && filteredInventory.some(i => String(i.item_id !== undefined ? i.item_id : i.id) === String(currentSelected))) {
+                select.value = currentSelected;
+            }
         }
 
         function addToOrderCart() {
@@ -2291,6 +2370,8 @@
         }
 
         function renderAll() {
+            const cartCatEl = document.getElementById('cartCategorySelect');
+            const currentSelectedCartCat = cartCatEl ? cartCatEl.value : 'ALL';
             const currentSelectedCartItem = document.getElementById('cartItemSelect').value;
             const currentSelectedLedgerCat = document.getElementById('ledgerCategoryFilter').value;
             const currentSelectedUserFilter = document.getElementById('userFilterSelect').value;
@@ -2303,6 +2384,8 @@
             populateUserDropdown();
             populateCourierUserDropdown();
 
+            if(cartCatEl && currentSelectedCartCat) cartCatEl.value = currentSelectedCartCat;
+            populateUserItemDropdown(false);
             if(currentSelectedCartItem) document.getElementById('cartItemSelect').value = currentSelectedCartItem;
             if(currentSelectedLedgerCat) document.getElementById('ledgerCategoryFilter').value = currentSelectedLedgerCat;
             if(currentSelectedUserFilter) document.getElementById('userFilterSelect').value = currentSelectedUserFilter;
@@ -2813,3 +2896,5 @@
     </script>
 </body>
 </html>
+stock.html
+Displaying stock.html.
