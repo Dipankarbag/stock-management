@@ -2495,6 +2495,64 @@
             printWin.document.close(); printWin.focus();
             setTimeout(() => { printWin.print(); printWin.close(); }, 300);
         }
+// Helper: attach current admin/user info for email signature & audit log
+function getActorPayload() {
+  if (!currentUser) return null;
+  return {
+    name: currentUser.name,
+    email: currentUser.email,
+    role: currentUser.role
+  };
+}
+
+// Load real Master Admin audit logs & render into System Activity Logs table
+async function loadMasterAuditLogs() {
+  if (!isMasterAdmin(currentUser)) return;
+  try {
+    const res = await fetch('/api/audit-logs');
+    if (!res.ok) return;
+    const data = await res.json();
+    const tbl = document.getElementById('adminLogsTable');
+    if (!tbl || !Array.isArray(data.logs)) return;
+
+    tbl.innerHTML = data.logs.map(log => {
+      const dt = log.created_at ? new Date(log.created_at).toLocaleString() : '';
+      return `<tr>
+        <td class="p-3 text-[11px] text-gray-500">${dt}</td>
+        <td class="p-3 text-xs font-bold text-gray-800">${log.actor_name} <span class="text-[10px] text-blue-600">(${log.actor_role || 'ADMIN'})</span></td>
+        <td class="p-3 text-xs text-gray-800"><span class="font-bold">${log.action_type}</span> — ${log.details || ''}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="3" class="p-4 text-center text-gray-400">No audit logs.</td></tr>';
+  } catch (e) {}
+}
+
+// Refresh Master Admin logs whenever state refreshes
+const _origFetchAppStateForAudit = fetchAppState;
+fetchAppState = function() {
+  _origFetchAppStateForAudit();
+  loadMasterAuditLogs();
+};
+
+// Include actor full name when Master Admin changes role
+const _origToggleNormalAdminForAudit = toggleNormalAdmin;
+toggleNormalAdmin = function(userId, currentRole) {
+  const _origFetch = window.fetch;
+  window.fetch = function(url, options = {}) {
+    if (url === '/api/users/role' && options.body) {
+      try {
+        const parsed = JSON.parse(options.body);
+        parsed.actor = getActorPayload();
+        options = { ...options, body: JSON.stringify(parsed) };
+      } catch (e) {}
+    }
+    return _origFetch.call(this, url, options);
+  };
+  try {
+    _origToggleNormalAdminForAudit(userId, currentRole);
+  } finally {
+    setTimeout(() => { window.fetch = _origFetch; }, 1000);
+  }
+};
     </script>
 </body>
 </html>
