@@ -403,6 +403,35 @@ app.post('/api/users/status', async (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
+app.post('/api/users/status', async (req, res) => {
+    const { userId, status } = req.body;
+    try {
+        const result = await db.query('UPDATE users SET status = $1 WHERE user_id = $2 RETURNING *;', [status, userId]);
+        res.json({ success: true, user: result.rows[0] });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/users/role', async (req, res) => {
+    const { userId, role } = req.body;
+    const allowedRoles = ['USER', 'NORMAL_ADMIN', 'SUB_ADMIN', 'ADMIN', 'MASTER_ADMIN'];
+    if (!userId || !allowedRoles.includes(role)) {
+        return res.status(400).json({ success: false, message: 'Invalid userId or role' });
+    }
+    try {
+        const result = await db.query(
+            'UPDATE users SET role = $1 WHERE user_id = $2 RETURNING *;',
+            [role, userId]
+        );
+        if (!result.rows || result.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'User not found' });
+        }
+        res.json({ success: true, user: result.rows[0] });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
 
 app.delete('/api/users/delete/:userId', async (req, res) => {
     const { userId } = req.params;
