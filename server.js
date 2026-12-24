@@ -432,7 +432,52 @@ app.post('/api/users/role', async (req, res) => {
         res.status(500).json({ success: false, error: err.message });
     }
 });
+// 1) Audit log table (PostgreSQL)
+await db.query(`
+  CREATE TABLE IF NOT EXISTS admin_audit_logs (
+    id SERIAL PRIMARY KEY,
+    actor_name VARCHAR(150) NOT NULL,
+    actor_email VARCHAR(150),
+    actor_role VARCHAR(50),
+    action_type VARCHAR(100) NOT NULL,
+    details TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+`);
 
+// Helper: Audit log insert + Email body with "Thank you" + Full Name
+async function recordAdminActionAndEmail({ actor, actionType, details, toEmail, subject, bodyText }) {
+  const fullName = (actor && (actor.name || actor.full_name)) || 'Admin';
+  const email = (actor && actor.email) || '';
+  const role = (actor && actor.role) || 'ADMIN';
+
+  await db.query(
+    `INSERT INTO admin_audit_logs (actor_name, actor_email, actor_role, action_type, details)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [fullName, email, role, actionType, details || '']
+  );
+
+  const finalEmailBody = `${bodyText}\n\nThank you,\n${fullName}`;
+  if (toEmail && typeof sendEmail === 'function') {
+    await sendEmail({ to: toEmail, subject, text: finalEmailBody });
+  }
+  return finalEmailBody;
+}
+
+// 2) Master Admin Audit Logs API (real date/time)
+app.get('/api/audit-logs', async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT id, actor_name, actor_email, actor_role, action_type, details, created_at
+       FROM admin_audit_logs
+       ORDER BY created_at DESC
+       LIMIT 500`
+    );
+    res.json({ success: true, logs: result.rows });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 app.delete('/api/users/delete/:userId', async (req, res) => {
     const { userId } = req.params;
     try {
