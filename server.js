@@ -49,6 +49,35 @@ function sendAutoEmail(toEmail, subject, message) {
     });
 }
 
+// Helper: append admin full name under "Thank you" when triggering email
+function appendAdminSignature(message, actorName) {
+    const cleanName = (actorName && String(actorName).trim()) || 'System Admin';
+    const baseText = String(message || '').trim();
+    if (/thank you,?\s*$/i.test(baseText)) {
+        return `${baseText}\n${cleanName}`;
+    }
+    if (/thank you,?\s*\n.*$/i.test(baseText)) {
+        return baseText.replace(/(thank you,?\s*\n).*$/i, `$1${cleanName}`);
+    }
+    return `${baseText}\n\nThank you,\n${cleanName}`;
+}
+
+// Helper: real date/time audit log for Master Admin
+async function logAuditAction(actor, actionType, details) {
+    try {
+        const actorName = (actor && (actor.name || actor.issuerName)) || 'System Admin';
+        const actorEmail = (actor && actor.email) || '';
+        const actorRole = (actor && actor.role) || 'ADMIN';
+        await db.query(
+            `INSERT INTO admin_audit_logs (actor_name, actor_email, actor_role, action_type, details)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [actorName, actorEmail, actorRole, actionType, details || '']
+        );
+    } catch (err) {
+        console.log('Audit log insert skipped/error:', err.message);
+    }
+}
+
 // Database Initializer (Safe - keeps old user data intact & ensures all tables exist)
 async function initDB() {
     try {
@@ -190,6 +219,16 @@ async function initDB() {
                 inward BOOLEAN DEFAULT FALSE,
                 gate BOOLEAN DEFAULT FALSE
             );
+
+            CREATE TABLE IF NOT EXISTS admin_audit_logs (
+                id SERIAL PRIMARY KEY,
+                actor_name VARCHAR(150) NOT NULL,
+                actor_email VARCHAR(150),
+                actor_role VARCHAR(50),
+                action_type VARCHAR(100) NOT NULL,
+                details TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         `);
 
         const adminCheck = await db.query("SELECT * FROM users WHERE role = 'ADMIN'");
@@ -319,7 +358,7 @@ app.post('/api/users/register', async (req, res) => {
         `;
         const values = [userId || `USR-${Math.floor(100+Math.random()*900)}`, name, email, password, dept, phone, role || 'USER', status || 'ACTIVE'];
         const result = await db.query(query, values);
-        
+
         sendAutoEmail(
             email,
             'Account Registered Successfully - Stock Inventory System',
@@ -352,7 +391,7 @@ app.post('/api/complaints/add', async (req, res) => {
 });
 
 app.post('/api/complaints/status', async (req, res) => {
-    const { complaintId, status } = req.body;
+    const { complaintId, status, actor } = req.body;
     try {
         const result = await db.query(`
             UPDATE complaints 
@@ -360,6 +399,7 @@ app.post('/api/complaints/status', async (req, res) => {
             WHERE complaint_id = $2 
             RETURNING *;
         `, [status, complaintId]);
+        await logAuditAction(actor, 'COMPLAINT_STATUS', `Complaint ${complaintId} marked ${status}`);
         res.json({ success: true, complaint: result.rows[0] });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -384,10 +424,11 @@ app.post('/api/keys/request', async (req, res) => {
 });
 
 app.post('/api/keys/process', async (req, res) => {
-    const { id, action } = req.body;
+    const { id, action, actor } = req.body;
     try {
         let newStatus = action === 'ISSUE' ? 'ISSUED' : (action === 'RETURN' ? 'RETURNED' : 'PENDING');
         const result = await db.query('UPDATE key_requests SET status = $1 WHERE id = $2 RETURNING *;', [newStatus, id]);
+        await logAuditAction(actor, 'KEY_PROCESS', `Key request ${id} -> ${newStatus}`);
         res.json({ success: true, keyRequest: result.rows[0] });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -395,18 +436,10 @@ app.post('/api/keys/process', async (req, res) => {
 });
 
 app.post('/api/users/status', async (req, res) => {
-    const { userId, status } = req.body;
+    const { userId, status, actor } = req.body;
     try {
         const result = await db.query('UPDATE users SET status = $1 WHERE user_id = $2 RETURNING *;', [status, userId]);
-        res.json({ success: true, user: result.rows[0] });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-app.post('/api/users/status', async (req, res) => {
-    const { userId, status } = req.body;
-    try {
-        const result = await db.query('UPDATE users SET status = $1 WHERE user_id = $2 RETURNING *;', [status, userId]);
+        await logAuditAction(actor, 'USER_STATUS', `User ${userId} status -> ${status}`);
         res.json({ success: true, user: result.rows[0] });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -414,7 +447,7 @@ app.post('/api/users/status', async (req, res) => {
 });
 
 app.post('/api/users/role', async (req, res) => {
-    const { userId, role } = req.body;
+    const { userId, role, actor } = req.body;
     const allowedRoles = ['USER', 'NORMAL_ADMIN', 'SUB_ADMIN', 'ADMIN', 'MASTER_ADMIN'];
     if (!userId || !allowedRoles.includes(role)) {
         return res.status(400).json({ success: false, message: 'Invalid userId or role' });
@@ -427,57 +460,28 @@ app.post('/api/users/role', async (req, res) => {
         if (!result.rows || result.rows.length === 0) {
             return res.status(404).json({ success: false, message: 'User not found' });
         }
+        await logAuditAction(actor, 'ROLE_UPDATE', `User ${userId} role changed to ${role}`);
         res.json({ success: true, user: result.rows[0] });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
 });
-// 1) Audit log table (PostgreSQL)
-await db.query(`
-  CREATE TABLE IF NOT EXISTS admin_audit_logs (
-    id SERIAL PRIMARY KEY,
-    actor_name VARCHAR(150) NOT NULL,
-    actor_email VARCHAR(150),
-    actor_role VARCHAR(50),
-    action_type VARCHAR(100) NOT NULL,
-    details TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-  );
-`);
 
-// Helper: Audit log insert + Email body with "Thank you" + Full Name
-async function recordAdminActionAndEmail({ actor, actionType, details, toEmail, subject, bodyText }) {
-  const fullName = (actor && (actor.name || actor.full_name)) || 'Admin';
-  const email = (actor && actor.email) || '';
-  const role = (actor && actor.role) || 'ADMIN';
-
-  await db.query(
-    `INSERT INTO admin_audit_logs (actor_name, actor_email, actor_role, action_type, details)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [fullName, email, role, actionType, details || '']
-  );
-
-  const finalEmailBody = `${bodyText}\n\nThank you,\n${fullName}`;
-  if (toEmail && typeof sendEmail === 'function') {
-    await sendEmail({ to: toEmail, subject, text: finalEmailBody });
-  }
-  return finalEmailBody;
-}
-
-// 2) Master Admin Audit Logs API (real date/time)
+// Master Admin Real Date/Time Audit Logs API
 app.get('/api/audit-logs', async (req, res) => {
-  try {
-    const result = await db.query(
-      `SELECT id, actor_name, actor_email, actor_role, action_type, details, created_at
-       FROM admin_audit_logs
-       ORDER BY created_at DESC
-       LIMIT 500`
-    );
-    res.json({ success: true, logs: result.rows });
-  } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+    try {
+        const result = await db.query(
+            `SELECT id, actor_name, actor_email, actor_role, action_type, details, created_at
+             FROM admin_audit_logs
+             ORDER BY created_at DESC
+             LIMIT 500`
+        );
+        res.json({ success: true, logs: result.rows });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
 });
+
 app.delete('/api/users/delete/:userId', async (req, res) => {
     const { userId } = req.params;
     try {
@@ -498,7 +502,7 @@ app.post('/api/orders/create', async (req, res) => {
         `;
         const values = [orderId, user, itemId, itemName, category, qty, timeStr, dateOnly || new Date().toISOString().split('T')[0]];
         const result = await db.query(query, values);
-        
+
         res.json({ success: true, order: result.rows[0] });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -506,7 +510,8 @@ app.post('/api/orders/create', async (req, res) => {
 });
 
 app.post('/api/orders/process', async (req, res) => {
-    const { orderId, action, issuerName } = req.body;
+    const { orderId, action, issuerName, actor } = req.body;
+    const adminFullName = (actor && actor.name) || issuerName || 'System Admin';
     try {
         let newStatus = 'UNDER PROCESS';
         if (action === 'APPROVE') newStatus = 'APPROVED';
@@ -533,7 +538,8 @@ app.post('/api/orders/process', async (req, res) => {
 
             const userQuery = await db.query('SELECT email FROM users WHERE LOWER(name) = LOWER($1)', [order.user_name]);
             if (userQuery.rows.length > 0 && userQuery.rows[0].email) {
-                const mailText = `Hello ${order.user_name},\n\nYour Requisition Order has been ISSUED by ${issuerName || 'Admin'}.\n\nOrder Details:\nOrder ID: ${order.order_id}\nItem Name: ${order.item_name}\nCategory: ${order.category}\nQuantity: ${order.qty}\n\nThank you,\nStock Management System`;
+                const rawMailText = `Hello ${order.user_name},\n\nYour Requisition Order has been ISSUED by ${adminFullName}.\n\nOrder Details:\nOrder ID: ${order.order_id}\nItem Name: ${order.item_name}\nCategory: ${order.category}\nQuantity: ${order.qty}\n\nThank you,\nStock Management System`;
+                const mailText = appendAdminSignature(rawMailText, adminFullName);
                 sendAutoEmail(userQuery.rows[0].email, 'Requisition Item Issued - Stock Inventory', mailText);
             }
         }
@@ -543,7 +549,13 @@ app.post('/api/orders/process', async (req, res) => {
             SET status = $1, issuer_name = $2 
             WHERE order_id = $3 
             RETURNING *;
-        `, [newStatus, issuerName || 'System Admin', orderId]);
+        `, [newStatus, adminFullName, orderId]);
+
+        await logAuditAction(
+            { name: adminFullName, email: actor && actor.email, role: actor && actor.role },
+            `ORDER_${action}`,
+            `Order ${orderId} (${order.item_name}, Qty: ${order.qty}) -> ${newStatus}`
+        );
 
         res.status(200).json({ success: true, order: result.rows[0] || {} });
     } catch (err) {
@@ -553,7 +565,8 @@ app.post('/api/orders/process', async (req, res) => {
 });
 
 app.post('/api/orders/issue-bulk', async (req, res) => {
-    const { issuerName } = req.body;
+    const { issuerName, actor } = req.body;
+    const adminFullName = (actor && actor.name) || issuerName || 'System Admin';
     try {
         const pendingQuery = await db.query("SELECT * FROM orders WHERE status = 'UNDER PROCESS' OR status = 'APPROVED'");
         const pendingOrders = pendingQuery.rows || [];
@@ -577,24 +590,31 @@ app.post('/api/orders/issue-bulk', async (req, res) => {
                 `, [parseInt(order.qty) || 0, String(order.item_id || ''), String(order.item_name || '')]);
             } catch (invErr) {}
 
-            await db.query(`UPDATE orders SET status = 'ISSUED', issuer_name = $1 WHERE order_id = $2`, [issuerName || 'System Admin', order.order_id]);
+            await db.query(`UPDATE orders SET status = 'ISSUED', issuer_name = $1 WHERE order_id = $2`, [adminFullName, order.order_id]);
         }
 
         for (let uName in userGroups) {
             const userOrders = userGroups[uName];
             const userQuery = await db.query('SELECT email FROM users WHERE LOWER(name) = LOWER($1)', [uName]);
-            
+
             if (userQuery.rows.length > 0 && userQuery.rows[0].email) {
                 let itemListText = '';
                 userOrders.forEach((o, idx) => {
                     itemListText += `${idx + 1}. Item: ${o.item_name} | Qty: ${o.qty} | Order ID: ${o.order_id}\n`;
                 });
 
-                const combinedMailText = `Hello ${uName},\n\nYour Requisition Cart containing ${userOrders.length} items has been ISSUED by ${issuerName || 'Admin'}.\n\nIssued Items List:\n----------------------------------------\n${itemListText}----------------------------------------\n\nThank you,\nStock Management System`;
+                const rawCombinedMailText = `Hello ${uName},\n\nYour Requisition Cart containing ${userOrders.length} items has been ISSUED by ${adminFullName}.\n\nIssued Items List:\n----------------------------------------\n${itemListText}----------------------------------------\n\nThank you,\nStock Management System`;
+                const combinedMailText = appendAdminSignature(rawCombinedMailText, adminFullName);
 
                 sendAutoEmail(userQuery.rows[0].email, `Requisition Cart Issued (${userOrders.length} Items) - Stock Inventory`, combinedMailText);
             }
         }
+
+        await logAuditAction(
+            { name: adminFullName, email: actor && actor.email, role: actor && actor.role },
+            'ORDER_BULK_ISSUE',
+            `Issued ${pendingOrders.length} pending orders`
+        );
 
         res.json({ success: true, message: `Successfully issued ${pendingOrders.length} orders and sent single combined emails!` });
     } catch (err) {
@@ -604,7 +624,7 @@ app.post('/api/orders/issue-bulk', async (req, res) => {
 });
 
 app.post('/api/courier/assign', async (req, res) => {
-    const { id, userName, date, company, trackingNo, fromDetails, toDetails, photo, status } = req.body;
+    const { id, userName, date, company, trackingNo, fromDetails, toDetails, photo, status, actor } = req.body;
     try {
         let savedPhotoPath = photo;
         if (photo && typeof photo === 'string' && photo.startsWith('data:image')) {
@@ -626,6 +646,7 @@ app.post('/api/courier/assign', async (req, res) => {
         `;
         const values = [id, userName, date, company, trackingNo, fromDetails, toDetails, savedPhotoPath, status || 'DISPATCHED'];
         const result = await db.query(query, values);
+        await logAuditAction(actor, 'COURIER_ASSIGN', `Courier ${id} assigned to ${userName} (${trackingNo})`);
         res.json({ success: true, courier: result.rows[0] });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -633,10 +654,10 @@ app.post('/api/courier/assign', async (req, res) => {
 });
 
 app.post('/api/courier/receive', async (req, res) => {
-    const { courierId, email, userName, company, trackingNo, date, fromDetails, toDetails } = req.body;
+    const { courierId, email, userName, company, trackingNo, date, fromDetails, toDetails, actor } = req.body;
     try {
         const result = await db.query('UPDATE couriers SET status = $1 WHERE id = $2 RETURNING *;', ['RECEIVED', courierId]);
-        
+
         let targetEmail = email;
         if (!targetEmail) {
             const userQuery = await db.query('SELECT email FROM users WHERE LOWER(name) = LOWER($1)', [userName]);
@@ -644,10 +665,12 @@ app.post('/api/courier/receive', async (req, res) => {
         }
 
         if (targetEmail) {
-            const courierDetailsMail = `Hello ${userName || 'User'},\n\nYour Courier Parcel has been marked as RECEIVED in the system.\n\nCourier Receipt Details:\n----------------------------------------\nCourier Company: ${company || 'N/A'}\nTracking Number: ${trackingNo || 'N/A'}\nDispatch Date: ${date || 'N/A'}\nFrom Details: ${fromDetails || 'N/A'}\nTo Details: ${toDetails || 'N/A'}\nStatus: RECEIVED\n----------------------------------------\n\nThank you,\nStock Management System`;
+            const rawCourierDetailsMail = `Hello ${userName || 'User'},\n\nYour Courier Parcel has been marked as RECEIVED in the system.\n\nCourier Receipt Details:\n----------------------------------------\nCourier Company: ${company || 'N/A'}\nTracking Number: ${trackingNo || 'N/A'}\nDispatch Date: ${date || 'N/A'}\nFrom Details: ${fromDetails || 'N/A'}\nTo Details: ${toDetails || 'N/A'}\nStatus: RECEIVED\n----------------------------------------\n\nThank you,\nStock Management System`;
+            const courierDetailsMail = appendAdminSignature(rawCourierDetailsMail, actor && actor.name);
             sendAutoEmail(targetEmail, 'Courier Received Confirmation - Stock Inventory', courierDetailsMail);
         }
 
+        await logAuditAction(actor, 'COURIER_RECEIVE', `Courier ${courierId} marked RECEIVED`);
         res.json({ success: true, courier: result.rows[0] });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -681,7 +704,7 @@ app.post('/api/outgoing/request', async (req, res) => {
 });
 
 app.post('/api/outgoing/update-tracking', async (req, res) => {
-    const { id, trackingNo, courierCompany } = req.body;
+    const { id, trackingNo, courierCompany, actor } = req.body;
     try {
         const result = await db.query(`
             UPDATE outgoing_parcels 
@@ -691,6 +714,7 @@ app.post('/api/outgoing/update-tracking', async (req, res) => {
         `, [trackingNo, courierCompany || null, id]);
 
         if (result.rows && result.rows.length > 0) {
+            await logAuditAction(actor, 'OUTGOING_TRACKING', `Outgoing ${id} tracking set to ${trackingNo}`);
             res.json({ success: true, parcel: result.rows[0] });
         } else {
             res.status(404).json({ success: false, message: "Outgoing parcel request not found" });
@@ -812,7 +836,7 @@ app.delete('/api/gatepass/delete/:id', async (req, res) => {
 });
 
 app.post('/api/feature-access/update', async (req, res) => {
-    const { userId, bill, inward, gate } = req.body;
+    const { userId, bill, inward, gate, actor } = req.body;
     try {
         const query = `
             INSERT INTO feature_access (user_id, bill, inward, gate)
@@ -822,6 +846,7 @@ app.post('/api/feature-access/update', async (req, res) => {
         `;
         const values = [userId, bill || false, inward || false, gate || false];
         const result = await db.query(query, values);
+        await logAuditAction(actor, 'FEATURE_ACCESS', `User ${userId} access updated`);
         res.json({ success: true, access: result.rows[0] });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -850,7 +875,7 @@ app.post('/api/inventory/update-opening', async (req, res) => {
         const itemId = req.body.itemId || req.body.item_id;
         const opening = req.body.opening !== undefined ? req.body.opening : req.body.qty;
         const parseOpening = parseInt(opening) || 0;
-        
+
         let updateResult;
         if (itemId) {
             try {
@@ -910,12 +935,12 @@ app.post('/api/inventory/stock-in', async (req, res) => {
                     last_date = $2 
                 WHERE item_id = (SELECT item_id FROM inventory LIMIT 1)
                 RETURNING *;
-            `, [parseQty]);
+            `, [parseQty, dateStr]);
         }
 
         const targetItemId = updateResult && updateResult.rows && updateResult.rows[0] ? updateResult.rows[0].item_id : String(itemId || '1');
         const timeStr = new Date().toLocaleTimeString();
-        
+
         let logResult;
         try {
             logResult = await db.query(`
