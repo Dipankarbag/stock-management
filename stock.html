@@ -2553,6 +2553,282 @@ toggleNormalAdmin = function(userId, currentRole) {
     setTimeout(() => { window.fetch = _origFetch; }, 1000);
   }
 };
-    </script>
+function compressPhotoFile(file, callback) {
+    const reader = new FileReader();
+    reader.onload = function (evt) {
+        const img = new Image();
+        img.onload = function () {
+            const canvas = document.createElement('canvas');
+            const maxW = 900;
+            const scale = Math.min(1, maxW / img.width);
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            callback(canvas.toDataURL('image/jpeg', 0.72));
+        };
+        img.onerror = function () { callback(evt.target.result); };
+        img.src = evt.target.result;
+    };
+    reader.readAsDataURL(file);
+}
+
+function submitInwardCommon(prefix, form) {
+    const photoInput = document.getElementById(prefix + 'Photo');
+    if (!photoInput || !photoInput.files || !photoInput.files[0]) {
+        alert('Photo select karein!');
+        return;
+    }
+    compressPhotoFile(photoInput.files[0], function (photoData) {
+        const payload = {
+            id: 'INW-' + Math.floor(1000 + Math.random() * 9000),
+            gateNo: document.getElementById(prefix + 'GateNo').value.trim(),
+            desc: document.getElementById(prefix + 'Desc').value.trim(),
+            qty: document.getElementById(prefix + 'Qty').value.trim(),
+            party: document.getElementById(prefix + 'Party').value.trim(),
+            docNo: document.getElementById(prefix + 'DocNo').value.trim(),
+            mode: document.getElementById(prefix + 'Mode').value,
+            receiver: document.getElementById(prefix + 'Receiver').value.trim(),
+            photo: photoData,
+            timestamp: new Date().toLocaleString()
+        };
+        fetch('/api/inward/add', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        })
+        .then(r => r.json())
+        .then(d => {
+            if (d.success === false) return alert('Inward error: ' + (d.error || 'Failed'));
+            form.reset();
+            fetchAppState();
+            alert('Material inward entry saved!');
+        })
+        .catch(() => alert('Server error! Inward save nahi hua.'));
+    });
+}
+
+function submitGatePassCommon(prefix, form) {
+    const photoInput = document.getElementById(prefix + 'Photo');
+    if (!photoInput || !photoInput.files || !photoInput.files[0]) {
+        alert('Photo select karein!');
+        return;
+    }
+    compressPhotoFile(photoInput.files[0], function (photoData) {
+        const id = 'GP-' + Math.floor(1000 + Math.random() * 9000);
+        const ts = new Date().toLocaleString();
+        const payload = {
+            id: id,
+            type: document.getElementById(prefix + 'Type').value,
+            location: document.getElementById(prefix + 'Location').value.trim(),
+            desc: document.getElementById(prefix + 'Desc').value.trim(),
+            qty: document.getElementById(prefix + 'Qty').value.trim(),
+            itemNo: document.getElementById(prefix + 'ItemNo').value.trim(),
+            requester: document.getElementById(prefix + 'Requester').value.trim(),
+            receiverMobile: document.getElementById(prefix + 'ReceiverMobile').value.trim(),
+            security: document.getElementById(prefix + 'Security').value.trim(),
+            photo: photoData,
+            approval: document.getElementById(prefix + 'Approval').value.trim(),
+            timestamp: ts
+        };
+        try {
+            const gpTs = JSON.parse(localStorage.getItem('gpTimestamps') || '{}');
+            gpTs[id] = ts;
+            localStorage.setItem('gpTimestamps', JSON.stringify(gpTs));
+        } catch (e) {}
+        fetch('/api/gatepass/add', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        })
+        .then(r => r.json())
+        .then(d => {
+            if (d.success === false) return alert('Gate pass error: ' + (d.error || 'Failed'));
+            form.reset();
+            fetchAppState();
+            alert('Gate Pass generated!');
+        })
+        .catch(() => alert('Server error! Gate Pass generate nahi hua.'));
+    });
+}
+
+handleInwardSubmit = function (e) { e.preventDefault(); submitInwardCommon('in', e.target); };
+handleUserInwardSubmit = function (e) { e.preventDefault(); submitInwardCommon('userIn', e.target); };
+handleGatePassSubmit = function (e) { e.preventDefault(); submitGatePassCommon('gp', e.target); };
+handleUserGatePassSubmit = function (e) { e.preventDefault(); submitGatePassCommon('userGp', e.target); };
+ (function () {
+    if (window.__cleanAuditFixApplied) return;
+    window.__cleanAuditFixApplied = true;
+
+    let cachedAuditLogs = [];
+    let auditRoleFilter = 'NORMAL_ADMIN';
+    let isLoadingAudit = false;
+    let lastAuditSignature = '';
+
+    function buildControls() {
+        const tabLogs = document.getElementById('tabLogs');
+        if (!tabLogs || document.getElementById('auditControlsBar')) return;
+        const heading = tabLogs.querySelector('h2');
+        if (!heading) return;
+
+        const bar = document.createElement('div');
+        bar.id = 'auditControlsBar';
+        bar.className = 'flex flex-wrap items-center gap-2 mb-4';
+        bar.innerHTML = `
+            <select id="auditRoleFilterSelect" class="border rounded-xl px-3 py-1.5 text-xs font-bold bg-white text-gray-700">
+                <option value="NORMAL_ADMIN" selected>Normal Admin (A-to-Z)</option>
+                <option value="ALL">All Admins (Master + Normal)</option>
+                <option value="MASTER_ADMIN">Master Admin Only</option>
+            </select>
+            <button id="exportAuditCsvBtn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold shadow">
+                Export Audit CSV
+            </button>
+        `;
+        heading.insertAdjacentElement('afterend', bar);
+
+        document.getElementById('auditRoleFilterSelect').addEventListener('change', (e) => {
+            auditRoleFilter = e.target.value;
+            lastAuditSignature = '';
+            fetchLogsNow(true);
+        });
+
+        document.getElementById('exportAuditCsvBtn').addEventListener('click', () => {
+            const rows = [['Date & Time', 'Admin Name', 'Email', 'Role', 'Action Type', 'Details']];
+            cachedAuditLogs.forEach((log) => {
+                const dt = log.created_at ? new Date(log.created_at).toLocaleString() : '';
+                rows.push([dt, log.actor_name || '', log.actor_email || '', log.actor_role || '', log.action_type || '', log.details || '']);
+            });
+            const csv = rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+            a.download = `Audit_${auditRoleFilter}.csv`;
+            a.click();
+        });
+    }
+
+    async function fetchLogsNow(force = false) {
+        if (!currentUser || !isMasterAdmin(currentUser)) return;
+        const adminPanel = document.getElementById('adminPanel');
+        const tabLogs = document.getElementById('tabLogs');
+        const visible = adminPanel && tabLogs && !adminPanel.classList.contains('hidden') && !tabLogs.classList.contains('hidden');
+        if (!force && !visible) return;
+        if (isLoadingAudit) return;
+
+        isLoadingAudit = true;
+        buildControls();
+        try {
+            const qs = auditRoleFilter === 'ALL' ? '' : `?role=${encodeURIComponent(auditRoleFilter)}`;
+            const res = await fetch('/api/audit-logs' + qs, { cache: 'no-store' });
+            if (!res.ok) return;
+            const data = await res.json();
+            const logs = Array.isArray(data.logs) ? data.logs : [];
+
+            const sig = `${auditRoleFilter}|${logs.length}|${logs[0]?.id || ''}|${logs[0]?.created_at || ''}`;
+            if (!force && sig === lastAuditSignature) return;
+            lastAuditSignature = sig;
+            cachedAuditLogs = logs;
+
+            const tbl = document.getElementById('adminLogsTable');
+            if (!tbl) return;
+            tbl.innerHTML = logs.map((log) => {
+                const dt = log.created_at ? new Date(log.created_at).toLocaleString() : '';
+                return `<tr>
+                    <td class="p-3 text-[11px] text-gray-500">${dt}</td>
+                    <td class="p-3 text-xs font-bold text-gray-800">${log.actor_name || ''} (${log.actor_role || 'ADMIN'})</td>
+                    <td class="p-3 text-xs text-gray-800"><b>${log.action_type || ''}</b> — ${log.details || ''}</td>
+                </tr>`;
+            }).join('') || '<tr><td colspan="3" class="p-4 text-center text-gray-400">No audit logs found.</td></tr>';
+        } catch (_) {}
+        finally { isLoadingAudit = false; }
+    }
+
+    window.loadMasterAuditLogs = fetchLogsNow;
+
+    if (typeof window.switchAdminTab === 'function') {
+        const origTab = window.switchAdminTab;
+        window.switchAdminTab = function (tab) {
+            origTab(tab);
+            if (tab === 'logs') fetchLogsNow(true);
+        };
+    }
+
+    const origFetch = window.fetch;
+    window.fetch = function (url, options = {}) {
+        try {
+            const method = String(options.method || 'GET').toUpperCase();
+            if (currentUser && typeof url === 'string' && url.startsWith('/api/') && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+                if (typeof options.body === 'string') {
+                    const obj = JSON.parse(options.body);
+                    if (!obj.actor) {
+                        obj.actor = { name: currentUser.name, email: currentUser.email, role: currentUser.role };
+                        options = { ...options, body: JSON.stringify(obj) };
+                    }
+                }
+            }
+        } catch (_) {}
+        return origFetch.call(this, url, options);
+    };
+
+    setInterval(() => {
+        const adminPanel = document.getElementById('adminPanel');
+        const tabLogs = document.getElementById('tabLogs');
+        if (adminPanel && tabLogs && !adminPanel.classList.contains('hidden') && !tabLogs.classList.contains('hidden')) {
+            fetchLogsNow(false);
+        }
+    }, 15000);
+})();
+(function () {
+  ['__auditSelectSyncTimer', '__auditRoleFinalTimer'].forEach((k) => {
+    if (window[k]) {
+      clearInterval(window[k]);
+      window[k] = null;
+    }
+  });
+  if (window.__auditDomObserver) {
+    window.__auditDomObserver.disconnect();
+    window.__auditDomObserver = null;
+  }
+
+  (function () {
+    const KEY = 'audit_role_manual_v4';
+    const getRole = () => {
+      try { return localStorage.getItem(KEY) || 'NORMAL_ADMIN'; } catch (_) { return 'NORMAL_ADMIN'; }
+    };
+
+    function syncAllAuditSelects(role) {
+      ['auditRoleFilterSelect', 'auditRoleSelectStable'].forEach((id) => {
+        const s = document.getElementById(id);
+        if (!s) return;
+        const opt = [...s.options].find((o) => o.value === role);
+        if (opt) {
+          opt.selected = true;
+          s.value = role;
+        }
+      });
+    }
+
+    // Keep auditRoleFilter and localStorage aligned whenever user changes dropdown
+    document.addEventListener('change', (e) => {
+      const s = e.target;
+      if (!s || (s.id !== 'auditRoleFilterSelect' && s.id !== 'auditRoleSelectStable')) return;
+      const role = s.value;
+      try { localStorage.setItem(KEY, role); } catch (_) {}
+      try { if (typeof auditRoleFilter !== 'undefined') auditRoleFilter = role; } catch (_) {}
+      syncAllAuditSelects(role);
+    }, true);
+
+    // Re-apply saved role after 15s polling or tab switch finishes
+    const origLoad = window.loadMasterAuditLogs;
+    if (typeof origLoad === 'function' && !window.__auditSyncWrapped) {
+      window.__auditSyncWrapped = true;
+      window.loadMasterAuditLogs = async function (force = false) {
+        const role = getRole();
+        try { if (typeof auditRoleFilter !== 'undefined') auditRoleFilter = role; } catch (_) {}
+        const out = await origLoad.call(this, force);
+        syncAllAuditSelects(role);
+        return out;
+      };
+    }
+  })();
+})();
+</script>
 </body>
-</html>
