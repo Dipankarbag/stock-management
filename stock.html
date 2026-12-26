@@ -1,4 +1,4 @@
-DIPANKAR<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -2662,5 +2662,271 @@ DIPANKAR<!DOCTYPE html>
             }, 15000);
         })();
     </script>
+<!-- Add-on only: Report Export (CSV + Print) for Material Inward & Gate Pass without touching existing code -->
+<script>
+(function () {
+    if (window.__inwardGatePassReportAddonInstalled) return;
+    window.__inwardGatePassReportAddonInstalled = true;
+
+    function csvEscape(val) {
+        return '"' + String(val ?? '').replace(/(\r\n|\n|\r)/g, ' ').trim().replace(/"/g, '""') + '"';
+    }
+
+    function downloadCsvBom(filename, rows) {
+        const csv = rows.map((cols) => cols.map(csvEscape).join(',')).join('\r\n');
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function tableToRows(tableId, dropLastCol) {
+        const tbl = document.getElementById(tableId);
+        if (!tbl) return [];
+        return Array.from(tbl.querySelectorAll('tr')).map((tr) => {
+            const cells = Array.from(tr.querySelectorAll('th, td')).map((td) => td.innerText.trim());
+            return dropLastCol ? cells.slice(0, -1) : cells;
+        });
+    }
+
+    function parseDateSafe(val) {
+        if (!val) return null;
+        const d = new Date(val);
+        return Number.isNaN(d.getTime()) ? null : d;
+    }
+
+    function inDateRange(rawDate, fromStr, toStr) {
+        if (!fromStr && !toStr) return true;
+        const d = parseDateSafe(rawDate);
+        if (!d) return true;
+        const ymd = d.toISOString().slice(0, 10);
+        if (fromStr && ymd < fromStr) return false;
+        if (toStr && ymd > toStr) return false;
+        return true;
+    }
+
+    function printTable(title, tableId) {
+        const tbl = document.getElementById(tableId);
+        if (!tbl) return;
+        const win = window.open('', '_blank', 'width=1000,height=700');
+        if (!win) return;
+        win.document.write(
+            `<html><head><title>${title}</title><style>` +
+            `body{font-family:Arial,sans-serif;padding:20px;color:#111}` +
+            `table{width:100%;border-collapse:collapse;margin-top:12px}` +
+            `th,td{border:1px solid #cbd5e1;padding:6px 8px;font-size:12px;text-align:left}` +
+            `th{background:#f1f5f9}` +
+            `</style></head><body><h2>${title}</h2>` +
+            `<div style="font-size:12px;color:#475569">Generated: ${new Date().toLocaleString()}</div>` +
+            `${tbl.outerHTML}</body></html>`
+        );
+        win.document.close();
+        win.focus();
+        setTimeout(() => { win.print(); win.close(); }, 250);
+    }
+
+    async function exportMaterialInwardReport(fromStr, toStr, modeVal, searchVal) {
+        const tableRows = tableToRows('inwardReportTable', false);
+        const hasRenderedReport =
+            tableRows.length > 1 &&
+            !(tableRows.length === 2 && /click apply report|no material inward/i.test(tableRows[1].join(' ')));
+
+        if (hasRenderedReport) {
+            downloadCsvBom(`Material_Inward_Report_${new Date().toISOString().slice(0, 10)}.csv`, tableRows);
+            return;
+        }
+
+        let rows = [];
+        try {
+            const qs = new URLSearchParams();
+            if (fromStr) qs.set('from', fromStr);
+            if (toStr) qs.set('to', toStr);
+            if (modeVal && modeVal !== 'ALL') qs.set('mode', modeVal);
+            if (searchVal) qs.set('search', searchVal);
+            const res = await fetch('/api/reports/material-inward?' + qs.toString(), { cache: 'no-store' });
+            if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data.rows)) rows = data.rows;
+            }
+        } catch (_) {}
+
+        if (rows.length > 0) {
+            downloadCsvBom(`Material_Inward_Report_${new Date().toISOString().slice(0, 10)}.csv`, [
+                ['Gate No', 'Description', 'Qty', 'Party', 'Doc No', 'Mode', 'Receiver', 'Timestamp'],
+                ...rows.map((i) => [
+                    i.gate_no || i.gateNo || '',
+                    i.description || i.desc || '',
+                    i.qty || '',
+                    i.party || '',
+                    i.doc_no || i.docNo || '',
+                    i.mode || '',
+                    i.receiver || '',
+                    i.timestamp || i.created_at || ''
+                ])
+            ]);
+            return;
+        }
+
+        const masterRows = tableToRows('adminInwardTable', true).filter((r, idx) => {
+            if (idx === 0) return true;
+            if (r.length === 1 && /no records found/i.test(r[0])) return false;
+            const joined = r.join(' ').toLowerCase();
+            if (modeVal && modeVal !== 'ALL' && !joined.includes(modeVal.toLowerCase())) return false;
+            if (searchVal && !joined.includes(searchVal.toLowerCase())) return false;
+            return inDateRange(r[r.length - 1], fromStr, toStr);
+        });
+
+        downloadCsvBom(`Material_Inward_Report_${new Date().toISOString().slice(0, 10)}.csv`, masterRows);
+    }
+
+    async function exportGatePassReport(fromStr, toStr, typeVal, searchVal) {
+        const tableRows = tableToRows('gatePassReportTable', false);
+        const hasRenderedReport =
+            tableRows.length > 1 &&
+            !(tableRows.length === 2 && /click apply report|no gate pass/i.test(tableRows[1].join(' ')));
+
+        if (hasRenderedReport) {
+            downloadCsvBom(`Gate_Pass_Report_${new Date().toISOString().slice(0, 10)}.csv`, tableRows);
+            return;
+        }
+
+        let rows = [];
+        try {
+            const qs = new URLSearchParams();
+            if (fromStr) qs.set('from', fromStr);
+            if (toStr) qs.set('to', toStr);
+            if (typeVal && typeVal !== 'ALL') qs.set('type', typeVal);
+            if (searchVal) qs.set('search', searchVal);
+            const res = await fetch('/api/reports/gate-pass?' + qs.toString(), { cache: 'no-store' });
+            if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data.rows)) rows = data.rows;
+            }
+        } catch (_) {}
+
+        let gpTs = {};
+        try { gpTs = JSON.parse(localStorage.getItem('gpTimestamps') || '{}'); } catch (_) {}
+
+        if (rows.length > 0) {
+            downloadCsvBom(`Gate_Pass_Report_${new Date().toISOString().slice(0, 10)}.csv`, [
+                ['Type', 'Location', 'Description', 'Qty', 'Item No', 'Requester', 'Receiver & Mobile', 'Security', 'Approval', 'Timestamp'],
+                ...rows.map((g) => [
+                    g.type || '',
+                    g.location || '',
+                    g.description || g.desc || '',
+                    g.qty || '',
+                    g.item_no || g.itemNo || '',
+                    g.requester || '',
+                    g.receiver_mobile || g.receiverMobile || '',
+                    g.security || '',
+                    g.approval || '',
+                    g.timestamp || g.created_at || g.date || gpTs[g.id] || ''
+                ])
+            ]);
+            return;
+        }
+
+        const masterRows = tableToRows('adminGateTable', true).filter((r, idx) => {
+            if (idx === 0) return true;
+            if (r.length === 1 && /no gate pass records/i.test(r[0])) return false;
+            const joined = r.join(' ').toLowerCase();
+            if (typeVal && typeVal !== 'ALL' && !joined.includes(typeVal.toLowerCase())) return false;
+            if (searchVal && !joined.includes(searchVal.toLowerCase())) return false;
+            return inDateRange(r[r.length - 1], fromStr, toStr);
+        });
+
+        downloadCsvBom(`Gate_Pass_Report_${new Date().toISOString().slice(0, 10)}.csv`, masterRows);
+    }
+
+    function injectExportBar(tabId, config) {
+        const tab = document.getElementById(tabId);
+        if (!tab || document.getElementById(config.barId)) return;
+
+        const bar = document.createElement('div');
+        bar.id = config.barId;
+        bar.className = 'bg-slate-50 border border-slate-200 rounded-2xl p-3 flex flex-wrap items-end gap-2';
+        bar.innerHTML =
+            `<div><label class="block text-[10px] font-bold uppercase text-gray-500 mb-1">From</label>` +
+            `<input id="${config.fromId}" type="date" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white" /></div>` +
+            `<div><label class="block text-[10px] font-bold uppercase text-gray-500 mb-1">To</label>` +
+            `<input id="${config.toId}" type="date" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white" /></div>` +
+            `<div><label class="block text-[10px] font-bold uppercase text-gray-500 mb-1">${config.filterLabel}</label>` +
+            `<select id="${config.filterId}" class="border rounded-xl px-2.5 py-1.5 text-xs bg-white">` +
+            config.filterOptions.map((o) => `<option value="${o}">${o}</option>`).join('') +
+            `</select></div>` +
+            `<div class="flex-1 min-w-[160px]"><label class="block text-[10px] font-bold uppercase text-gray-500 mb-1">Search</label>` +
+            `<input id="${config.searchId}" type="text" placeholder="${config.searchPlaceholder}" class="w-full border rounded-xl px-2.5 py-1.5 text-xs bg-white" /></div>` +
+            `<button id="${config.csvBtnId}" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow">` +
+            `<i class="fa-solid fa-file-excel mr-1"></i>Export Report (CSV)</button>` +
+            `<button id="${config.printBtnId}" type="button" class="bg-slate-700 hover:bg-slate-800 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow">` +
+            `<i class="fa-solid fa-print mr-1"></i>Print</button>`;
+
+        const form = tab.querySelector('form');
+        if (form) form.insertAdjacentElement('afterend', bar);
+        else tab.prepend(bar);
+
+        document.getElementById(config.csvBtnId)?.addEventListener('click', () => {
+            config.onExport(
+                document.getElementById(config.fromId)?.value || '',
+                document.getElementById(config.toId)?.value || '',
+                document.getElementById(config.filterId)?.value || 'ALL',
+                document.getElementById(config.searchId)?.value.trim() || ''
+            );
+        });
+
+        document.getElementById(config.printBtnId)?.addEventListener('click', () => {
+            printTable(config.title, config.tableId);
+        });
+    }
+
+    function initAddon() {
+        injectExportBar('tabMaterialInward', {
+            barId: 'addonInwardReportBar',
+            fromId: 'addonInwardFrom',
+            toId: 'addonInwardTo',
+            filterLabel: 'Mode',
+            filterId: 'addonInwardMode',
+            filterOptions: ['ALL', 'Bill', 'Challan'],
+            searchId: 'addonInwardSearch',
+            searchPlaceholder: 'Party / Gate No / Doc No',
+            csvBtnId: 'addonExportInwardCsv',
+            printBtnId: 'addonPrintInwardBtn',
+            title: 'Material Inward Report',
+            tableId: 'adminInwardTable',
+            onExport: exportMaterialInwardReport
+        });
+
+        injectExportBar('tabGatePass', {
+            barId: 'addonGatePassReportBar',
+            fromId: 'addonGpFrom',
+            toId: 'addonGpTo',
+            filterLabel: 'Type',
+            filterId: 'addonGpType',
+            filterOptions: ['ALL', 'RGP', 'NRGP'],
+            searchId: 'addonGpSearch',
+            searchPlaceholder: 'Location / Item No / Requester',
+            csvBtnId: 'addonExportGpCsv',
+            printBtnId: 'addonPrintGpBtn',
+            title: 'Gate Pass (RGP / NRGP) Report',
+            tableId: 'adminGateTable',
+            onExport: exportGatePassReport
+        });
+    }
+
+    window.exportMaterialInwardReportAddon = exportMaterialInwardReport;
+    window.exportGatePassReportAddon = exportGatePassReport;
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initAddon);
+    } else {
+        initAddon();
+    }
+})();
+</script>
 </body>
 </html>
