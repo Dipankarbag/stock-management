@@ -11,7 +11,68 @@ app.use(cors());
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
+// A-to-Z Normal Admin Activity Logger Middleware (add after app.use(express.json(...)))
+app.use((req, res, next) => {
+    const isTrackedMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+    const isApi = req.path.startsWith('/api/');
+    const isAuditEndpoint = req.path.startsWith('/api/audit-logs');
+    if (!isTrackedMethod || !isApi || isAuditEndpoint) return next();
 
+    res.on('finish', () => {
+        if (res.statusCode < 200 || res.statusCode >= 400) return;
+        const body = req.body || {};
+        const actor = body.actor || {};
+        const actorName = actor.name || body.issuerName || body.receiverName || 'Admin';
+        const actorEmail = actor.email || '';
+        const actorRole = String(actor.role || 'ADMIN').toUpperCase();
+
+        // Sirf Normal Admin / Sub Admin (ya jo bhi role bheja ho) ko tag karke log karein
+        const summaryParts = [];
+        if (body.orderId) summaryParts.push(`Order:${body.orderId}`);
+        if (body.userId) summaryParts.push(`User:${body.userId}`);
+        if (body.role) summaryParts.push(`Role:${body.role}`);
+        if (body.id) summaryParts.push(`ID:${body.id}`);
+        if (body.itemId) summaryParts.push(`Item:${body.itemId}`);
+        if (body.qty) summaryParts.push(`Qty:${body.qty}`);
+        if (body.trackingNo) summaryParts.push(`Tracking:${body.trackingNo}`);
+        if (req.params && req.params.id) summaryParts.push(`ParamID:${req.params.id}`);
+        if (req.params && req.params.orderId) summaryParts.push(`OrderID:${req.params.orderId}`);
+        if (req.params && req.params.userId) summaryParts.push(`UserID:${req.params.userId}`);
+
+        const details = `${req.method} ${req.path}${summaryParts.length ? ' (' + summaryParts.join(', ') + ')' : ''}`;
+        db.query(
+            `INSERT INTO admin_audit_logs (actor_name, actor_email, actor_role, action_type, details)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [actorName, actorEmail, actorRole, 'A2Z_ACTIVITY', details]
+        ).catch(() => {});
+    });
+
+    next();
+});
+
+// Update / Replace GET /api/audit-logs to support optional ?role= filter
+app.get('/api/audit-logs', async (req, res) => {
+    try {
+        const roleFilter = String(req.query.role || '').toUpperCase();
+        let query = `
+            SELECT id, actor_name, actor_email, actor_role, action_type, details, created_at
+            FROM admin_audit_logs
+        `;
+        const params = [];
+
+        if (roleFilter === 'NORMAL_ADMIN') {
+            query += ` WHERE UPPER(actor_role) IN ('NORMAL_ADMIN', 'SUB_ADMIN')`;
+        } else if (roleFilter === 'MASTER_ADMIN') {
+            query += ` WHERE UPPER(actor_role) IN ('ADMIN', 'MASTER_ADMIN')`;
+        }
+
+        query += ` ORDER BY created_at DESC LIMIT 1000`;
+        const result = await db.query(query, params);
+        res.json({ success: true, logs: result.rows });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
 app.use(express.static(__dirname));
 
 const uploadDir = path.join(__dirname, 'uploads');
