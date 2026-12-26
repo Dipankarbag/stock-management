@@ -2829,6 +2829,191 @@ handleUserGatePassSubmit = function (e) { e.preventDefault(); submitGatePassComm
       };
     }
   })();
+ })();
+</script>
+<script>
+(function () {
+  const STORAGE_KEY = 'audit_role_manual_v4';
+  const VALID_ROLES = ['NORMAL_ADMIN', 'ALL', 'MASTER_ADMIN'];
+
+  // Clean up earlier experimental timers/observers if present
+  ['__auditSelectSyncTimer', '__auditRoleFinalTimer'].forEach((key) => {
+    if (window[key]) {
+      clearInterval(window[key]);
+      window[key] = null;
+    }
+  });
+  if (window.__auditDomObserver) {
+    window.__auditDomObserver.disconnect();
+    window.__auditDomObserver = null;
+  }
+  if (window.__auditSelectReplaceGuard) {
+    window.__auditSelectReplaceGuard.disconnect();
+    window.__auditSelectReplaceGuard = null;
+  }
+
+  function readRole() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      return VALID_ROLES.includes(saved) ? saved : 'NORMAL_ADMIN';
+    } catch (_) {
+      return 'NORMAL_ADMIN';
+    }
+  }
+
+  function writeRole(role) {
+    const safeRole = VALID_ROLES.includes(role) ? role : 'NORMAL_ADMIN';
+    try { localStorage.setItem(STORAGE_KEY, safeRole); } catch (_) {}
+    try {
+      if (typeof auditRoleFilter !== 'undefined') {
+        auditRoleFilter = safeRole;
+      }
+    } catch (_) {}
+    return safeRole;
+  }
+
+  function ensureControls() {
+    const tabLogs = document.getElementById('tabLogs');
+    if (!tabLogs) return null;
+
+    let bar = document.getElementById('auditControlsBarClean');
+    if (!bar) {
+      const heading = tabLogs.querySelector('h2');
+      bar = document.createElement('div');
+      bar.id = 'auditControlsBarClean';
+      bar.className = 'flex flex-wrap items-center gap-2 mb-4';
+      bar.innerHTML = `
+        <select id="auditRoleFilterSelect" class="border border-gray-300 rounded-xl px-3 py-1.5 text-xs font-bold bg-white text-gray-700 shadow-sm">
+          <option value="NORMAL_ADMIN">Normal Admin (A-to-Z)</option>
+          <option value="ALL">All Admins (Master + Normal)</option>
+          <option value="MASTER_ADMIN">Master Admin Only</option>
+        </select>
+        <button id="auditExportCsvCleanBtn" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold shadow">
+          Export Audit CSV
+        </button>
+      `;
+      if (heading) heading.insertAdjacentElement('afterend', bar);
+      else tabLogs.prepend(bar);
+
+      const exportBtn = document.getElementById('auditExportCsvCleanBtn');
+      if (exportBtn) {
+        exportBtn.addEventListener('click', () => {
+          const logs = Array.isArray(window.__cleanAuditLogs) ? window.__cleanAuditLogs : [];
+          const rows = [['Date & Time', 'Admin Name', 'Email', 'Role', 'Action Type', 'Details']];
+          logs.forEach((log) => {
+            const dt = log.created_at ? new Date(log.created_at).toLocaleString() : '';
+            rows.push([
+              dt,
+              log.actor_name || '',
+              log.actor_email || '',
+              log.actor_role || '',
+              log.action_type || '',
+              log.details || ''
+            ]);
+          });
+          const csv = rows
+            .map((r) => r.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(','))
+            .join('\n');
+          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `Audit_${readRole()}.csv`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+      }
+    }
+
+    const sel = document.getElementById('auditRoleFilterSelect');
+    const role = readRole();
+    if (sel && document.activeElement !== sel) {
+      Array.from(sel.options).forEach((opt) => {
+        opt.selected = opt.value === role;
+      });
+      if (sel.value !== role) sel.value = role;
+    }
+    return sel;
+  }
+
+  async function fetchAndRenderCleanAuditLogs() {
+    const sel = ensureControls();
+    const role = readRole();
+    writeRole(role);
+
+    const qs = role === 'ALL' ? '' : `?role=${encodeURIComponent(role)}`;
+    try {
+      const res = await fetch('/api/audit-logs' + qs, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const logs = Array.isArray(data.logs) ? data.logs : [];
+      window.__cleanAuditLogs = logs;
+
+      const tbl = document.getElementById('adminLogsTable');
+      if (tbl) {
+        tbl.innerHTML = logs.map((log) => {
+          const dt = log.created_at ? new Date(log.created_at).toLocaleString() : '';
+          return `<tr>
+            <td class="p-3 text-[11px] text-gray-500">${dt}</td>
+            <td class="p-3 text-xs font-bold text-gray-800">${log.actor_name || ''} (${log.actor_role || 'ADMIN'})</td>
+            <td class="p-3 text-xs text-gray-800"><b>${log.action_type || ''}</b> — ${log.details || ''}</td>
+          </tr>`;
+        }).join('') || '<tr><td colspan="3" class="p-4 text-center text-gray-400">No audit logs found.</td></tr>';
+      }
+
+      if (sel && document.activeElement !== sel && sel.value !== role) {
+        sel.value = role;
+      }
+    } catch (_) {}
+  }
+
+  // Handle manual dropdown change without race conditions
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if (!el || (el.id !== 'auditRoleFilterSelect' && el.id !== 'auditRoleSelectStable')) return;
+    const role = writeRole(el.value);
+    ensureControls();
+    fetchAndRenderCleanAuditLogs();
+  }, true);
+
+  // Expose a single safe entry point
+  window.loadMasterAuditLogs = function () {
+    return fetchAndRenderCleanAuditLogs();
+  };
+
+  // Hook tab switching once
+  if (typeof window.switchAdminTab === 'function' && !window.__cleanAuditTabHooked) {
+    window.__cleanAuditTabHooked = true;
+    const prevSwitch = window.switchAdminTab;
+    window.switchAdminTab = function (tab) {
+      const result = prevSwitch.apply(this, arguments);
+      if (tab === 'logs') {
+        ensureControls();
+        fetchAndRenderCleanAuditLogs();
+      }
+      return result;
+    };
+  }
+
+  // Initial sync if logs tab is already visible
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      const tabLogs = document.getElementById('tabLogs');
+      if (tabLogs && !tabLogs.classList.contains('hidden')) {
+        fetchAndRenderCleanAuditLogs();
+      } else {
+        ensureControls();
+      }
+    });
+  } else {
+    const tabLogs = document.getElementById('tabLogs');
+    if (tabLogs && !tabLogs.classList.contains('hidden')) {
+      fetchAndRenderCleanAuditLogs();
+    } else {
+      ensureControls();
+    }
+  }
+})();
 </script>
 </body>
-</html/>
+</html>
