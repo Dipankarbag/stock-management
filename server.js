@@ -26,7 +26,6 @@ app.use((req, res, next) => {
         const actorEmail = actor.email || '';
         const actorRole = String(actor.role || 'ADMIN').toUpperCase();
 
-        // Sirf Normal Admin / Sub Admin (ya jo bhi role bheja ho) ko tag karke log karein
         const summaryParts = [];
         if (body.orderId) summaryParts.push(`Order:${body.orderId}`);
         if (body.userId) summaryParts.push(`User:${body.userId}`);
@@ -109,8 +108,80 @@ function sendAutoEmail(toEmail, subject, message) {
         }
     });
 }
+// Add-on only: Format "Issued Items List" emails as Excel-style All Borders HTML table without changing old code
+(function () {
+    const origSendMail = transporter.sendMail.bind(transporter);
 
-// Helper: append admin full name under "Thank you" when triggering email
+    function buildIssuedItemsHtmlTable(text) {
+        const lines = String(text || '').split(/\r?\n/);
+        const itemRegex = /^\s*\d+\.\s*Item:\s*(.*?)\s*\|\s*Qty:\s*(.*?)\s*\|\s*Order ID:\s*(.*?)\s*$/i;
+        const rows = [];
+
+        for (const line of lines) {
+            const m = line.match(itemRegex);
+            if (m) {
+                rows.push({
+                    sr: rows.length + 1,
+                    item: m[1].trim(),
+                    qty: m[2].trim(),
+                    orderId: m[3].trim()
+                });
+            }
+        }
+
+        if (rows.length === 0) return null;
+
+        const bodyRowsHtml = rows.map((r) => `
+            <tr>
+                <td style="border:1px solid #1f2937;padding:7px 10px;text-align:center;">${r.sr}</td>
+                <td style="border:1px solid #1f2937;padding:7px 10px;">${r.item}</td>
+                <td style="border:1px solid #1f2937;padding:7px 10px;text-align:center;">${r.qty}</td>
+                <td style="border:1px solid #1f2937;padding:7px 10px;font-family:monospace;">${r.orderId}</td>
+            </tr>
+        `).join('');
+
+        const introLines = lines
+            .slice(0, lines.findIndex((l) => l.includes('Issued Items List:')))
+            .filter((l) => l.trim() !== '')
+            .map((l) => `<p style="margin:0 0 8px 0;font-family:Calibri,Arial,sans-serif;font-size:14px;">${l}</p>`)
+            .join('');
+
+        const outroMatch = text.match(/Thank you,[\s\S]*$/i);
+        const outroHtml = outroMatch
+            ? `<p style="margin:12px 0 0 0;font-family:Calibri,Arial,sans-serif;font-size:14px;white-space:pre-line;">${outroMatch[0]}</p>`
+            : '';
+
+        return `
+            <div style="font-family:Calibri,Arial,sans-serif;color:#111827;">
+                ${introLines}
+                <p style="margin:0 0 6px 0;font-weight:bold;font-size:14px;">Issued Items List:</p>
+                <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #1f2937;font-family:Calibri,Arial,sans-serif;font-size:13px;min-width:520px;">
+                    <thead>
+                        <tr style="background:#e5e7eb;font-weight:bold;">
+                            <th style="border:1px solid #1f2937;padding:7px 10px;text-align:center;">S.No</th>
+                            <th style="border:1px solid #1f2937;padding:7px 10px;text-align:left;">Item Name</th>
+                            <th style="border:1px solid #1f2937;padding:7px 10px;text-align:center;">Qty</th>
+                            <th style="border:1px solid #1f2937;padding:7px 10px;text-align:left;">Order ID</th>
+                        </tr>
+                    </thead>
+                    <tbody>${bodyRowsHtml}</tbody>
+                </table>
+                ${outroHtml}
+            </div>
+        `;
+    }
+
+    transporter.sendMail = function (mailOptions, callback) {
+        if (mailOptions && typeof mailOptions.text === 'string' && mailOptions.text.includes('Issued Items List:')) {
+            const htmlTable = buildIssuedItemsHtmlTable(mailOptions.text);
+            if (htmlTable) {
+                mailOptions = { ...mailOptions, html: htmlTable };
+            }
+        }
+        return origSendMail(mailOptions, callback);
+    };
+})();
+
 function appendAdminSignature(message, actorName) {
     const cleanName = (actorName && String(actorName).trim()) || 'System Admin';
     const baseText = String(message || '').trim();
@@ -123,7 +194,6 @@ function appendAdminSignature(message, actorName) {
     return `${baseText}\n\nThank you,\n${cleanName}`;
 }
 
-// Helper: real date/time audit log for Master Admin
 async function logAuditAction(actor, actionType, details) {
     try {
         const actorName = (actor && (actor.name || actor.issuerName)) || 'System Admin';
@@ -139,7 +209,6 @@ async function logAuditAction(actor, actionType, details) {
     }
 }
 
-// Database Initializer (Safe - keeps old user data intact & ensures all tables exist)
 async function initDB() {
     try {
         await db.query(`
@@ -352,6 +421,124 @@ app.get('/api/state', async (req, res) => {
     } catch (err) {
         console.error('State API Error:', err.message);
         res.status(200).json({ users: [], inventory: [], orders: [], receivedLogs: [], couriers: [], outgoingParcels: [], keys: [], complaints: [], billTracking: [], materialInward: [], gatePass: [], featureAccess: {} });
+    }
+});
+
+// Safe date parser for read-only date-wise report filtering (supports ISO, YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY, locale timestamps)
+function parseReportDateISO(value) {
+    if (!value) return null;
+    const raw = String(value).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+        return raw.slice(0, 10);
+    }
+    const slashMatch = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (slashMatch) {
+        const first = parseInt(slashMatch[1], 10);
+        const second = parseInt(slashMatch[2], 10);
+        const year = slashMatch[3];
+        let month = first;
+        let day = second;
+        if (first > 12 && second <= 12) {
+            day = first;
+            month = second;
+        }
+        return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+        const y = parsed.getFullYear();
+        const m = String(parsed.getMonth() + 1).padStart(2, '0');
+        const d = String(parsed.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+    return null;
+}
+
+// NEW READ-ONLY DATE-WISE REPORT API: MATERIAL INWARD
+app.get('/api/reports/material-inward', async (req, res) => {
+    try {
+        const fromDate = String(req.query.from || '').trim();
+        const toDate = String(req.query.to || '').trim();
+        const modeFilter = String(req.query.mode || 'ALL').trim().toUpperCase();
+        const partyFilter = String(req.query.party || '').trim().toLowerCase();
+
+        const result = await db.query('SELECT * FROM material_inward ORDER BY id DESC');
+        const allRows = result.rows || [];
+
+        const filteredRows = allRows.filter((row) => {
+            if (modeFilter && modeFilter !== 'ALL' && String(row.mode || '').toUpperCase() !== modeFilter) {
+                return false;
+            }
+            if (partyFilter) {
+                const hay = `${row.party || ''} ${row.receiver || ''} ${row.doc_no || ''} ${row.gate_no || ''}`.toLowerCase();
+                if (!hay.includes(partyFilter)) return false;
+            }
+            if (!fromDate && !toDate) return true;
+            const rowISO = parseReportDateISO(row.timestamp || row.created_at || row.date);
+            if (!rowISO) return false;
+            if (fromDate && rowISO < fromDate) return false;
+            if (toDate && rowISO > toDate) return false;
+            return true;
+        });
+
+        const totalQty = filteredRows.reduce((sum, r) => sum + (parseFloat(r.qty) || 0), 0);
+        res.json({
+            success: true,
+            from: fromDate || null,
+            to: toDate || null,
+            count: filteredRows.length,
+            totalQty,
+            rows: filteredRows
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// NEW READ-ONLY DATE-WISE REPORT API: GATE PASS (RGP / NRGP)
+app.get('/api/reports/gate-pass', async (req, res) => {
+    try {
+        const fromDate = String(req.query.from || '').trim();
+        const toDate = String(req.query.to || '').trim();
+        const typeFilter = String(req.query.type || 'ALL').trim().toUpperCase();
+        const searchFilter = String(req.query.search || '').trim().toLowerCase();
+
+        const result = await db.query('SELECT * FROM gate_pass ORDER BY id DESC');
+        const allRows = result.rows || [];
+
+        const filteredRows = allRows.filter((row) => {
+            if (typeFilter && typeFilter !== 'ALL' && String(row.type || '').toUpperCase() !== typeFilter) {
+                return false;
+            }
+            if (searchFilter) {
+                const hay = `${row.id || ''} ${row.location || ''} ${row.description || ''} ${row.item_no || ''} ${row.requester || ''} ${row.receiver_mobile || ''} ${row.security || ''} ${row.approval || ''}`.toLowerCase();
+                if (!hay.includes(searchFilter)) return false;
+            }
+            if (!fromDate && !toDate) return true;
+            const rowISO = parseReportDateISO(row.timestamp || row.created_at || row.date);
+            if (!rowISO) return false;
+            if (fromDate && rowISO < fromDate) return false;
+            if (toDate && rowISO > toDate) return false;
+            return true;
+        });
+
+        const totalQty = filteredRows.reduce((sum, r) => sum + (parseFloat(r.qty) || 0), 0);
+        const rgpCount = filteredRows.filter(r => String(r.type || '').toUpperCase() === 'RGP').length;
+        const nrgpCount = filteredRows.filter(r => String(r.type || '').toUpperCase() === 'NRGP').length;
+
+        res.json({
+            success: true,
+            from: fromDate || null,
+            to: toDate || null,
+            type: typeFilter,
+            count: filteredRows.length,
+            rgpCount,
+            nrgpCount,
+            totalQty,
+            rows: filteredRows
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
     }
 });
 
@@ -1032,14 +1219,118 @@ app.delete('/api/inventory/delete/:id', async (rowReq, res) => {
 app.delete('/api/orders/delete/:orderId', async (req, res) => {
     const { orderId } = req.params;
     try {
+        const orderRes = await db.query(
+            'SELECT order_id, item_id, item_name, qty, status FROM orders WHERE order_id = $1',
+            [orderId]
+        );
+
+        if (!orderRes.rows || orderRes.rows.length === 0) {
+            return res.status(404).json({ error: 'Order not found' });
+        }
+
+        const order = orderRes.rows[0];
         await db.query('DELETE FROM orders WHERE order_id = $1', [orderId]);
-        res.json({ message: 'Order deleted successfully' });
+
+        const wasIssued = String(order.status || '').toUpperCase() === 'ISSUED';
+        const qty = Number(order.qty) || 0;
+
+        if (wasIssued && qty > 0) {
+            await db.query(
+                `UPDATE inventory
+                 SET issued = GREATEST(0, COALESCE(issued, 0) - $1),
+                     current = COALESCE(opening, 0) + COALESCE(received, 0) - GREATEST(0, COALESCE(issued, 0) - $1)
+                 WHERE item_id::text = $2::text OR name::text = $3::text`,
+                [qty, String(order.item_id || ''), String(order.item_name || '')]
+            );
+        }
+
+        res.json({ message: 'Order deleted successfully', restored: wasIssued });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
 });
 
 const PORT = process.env.PORT || 5000;
+// Add-on only: Direct CSV export routes for Material Inward & Gate Pass
+app.get('/api/reports/material-inward/export', async (req, res) => {
+    try {
+        const fromDate = String(req.query.from || '').trim();
+        const toDate = String(req.query.to || '').trim();
+        const modeFilter = String(req.query.mode || 'ALL').trim().toUpperCase();
+        const partyFilter = String(req.query.party || '').trim().toLowerCase();
+
+        const result = await db.query('SELECT * FROM material_inward ORDER BY id DESC');
+        const rows = (result.rows || []).filter((row) => {
+            if (modeFilter && modeFilter !== 'ALL' && String(row.mode || '').toUpperCase() !== modeFilter) return false;
+            if (partyFilter) {
+                const hay = `${row.party || ''} ${row.receiver || ''} ${row.doc_no || ''} ${row.gate_no || ''}`.toLowerCase();
+                if (!hay.includes(partyFilter)) return false;
+            }
+            if (!fromDate && !toDate) return true;
+            const rowISO = parseReportDateISO(row.timestamp || row.created_at || row.date);
+            if (!rowISO) return false;
+            if (fromDate && rowISO < fromDate) return false;
+            if (toDate && rowISO > toDate) return false;
+            return true;
+        });
+
+        const headers = ['Gate No', 'Description', 'Qty', 'Party', 'Doc No', 'Mode', 'Receiver', 'Timestamp'];
+        const csvLines = [
+            headers.map((h) => `"${h}"`).join(','),
+            ...rows.map((i) =>
+                [i.gate_no, i.description, i.qty, i.party, i.doc_no, i.mode, i.receiver, i.timestamp]
+                    .map((v) => `"${String(v ?? '').replace(/(\r\n|\n|\r)/g, ' ').replace(/"/g, '""')}"`)
+                    .join(',')
+            )
+        ];
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="material_inward_report.csv"');
+        res.send('\uFEFF' + csvLines.join('\r\n'));
+    } catch (err) {
+        res.status(500).send('Export failed: ' + err.message);
+    }
+});
+
+app.get('/api/reports/gate-pass/export', async (req, res) => {
+    try {
+        const fromDate = String(req.query.from || '').trim();
+        const toDate = String(req.query.to || '').trim();
+        const typeFilter = String(req.query.type || 'ALL').trim().toUpperCase();
+        const searchFilter = String(req.query.search || '').trim().toLowerCase();
+
+        const result = await db.query('SELECT * FROM gate_pass ORDER BY id DESC');
+        const rows = (result.rows || []).filter((row) => {
+            if (typeFilter && typeFilter !== 'ALL' && String(row.type || '').toUpperCase() !== typeFilter) return false;
+            if (searchFilter) {
+                const hay = `${row.id || ''} ${row.location || ''} ${row.description || ''} ${row.item_no || ''} ${row.requester || ''} ${row.receiver_mobile || ''} ${row.security || ''} ${row.approval || ''}`.toLowerCase();
+                if (!hay.includes(searchFilter)) return false;
+            }
+            if (!fromDate && !toDate) return true;
+            const rowISO = parseReportDateISO(row.timestamp || row.created_at || row.date);
+            if (!rowISO) return false;
+            if (fromDate && rowISO < fromDate) return false;
+            if (toDate && rowISO > toDate) return false;
+            return true;
+        });
+
+        const headers = ['Type', 'Location', 'Description', 'Qty', 'Item No', 'Requester', 'Receiver & Mobile', 'Security', 'Approval', 'Timestamp'];
+        const csvLines = [
+            headers.map((h) => `"${h}"`).join(','),
+            ...rows.map((g) =>
+                [g.type, g.location, g.description, g.qty, g.item_no, g.requester, g.receiver_mobile, g.security, g.approval, g.timestamp || g.created_at || g.date || '']
+                    .map((v) => `"${String(v ?? '').replace(/(\r\n|\n|\r)/g, ' ').replace(/"/g, '""')}"`)
+                    .join(',')
+            )
+        ];
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="gate_pass_report.csv"');
+        res.send('\uFEFF' + csvLines.join('\r\n'));
+    } catch (err) {
+        res.status(500).send('Export failed: ' + err.message);
+    }
+});
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
 });
