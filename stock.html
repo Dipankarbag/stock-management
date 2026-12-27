@@ -2928,5 +2928,325 @@
     }
 })();
 </script>
+<!-- Add-on only: Date column for Gate Pass & Material Inward + Fast Photo Upload -->
+<script>
+(function () {
+    if (window.__fastPhotoAndDateAddon) return;
+    window.__fastPhotoAndDateAddon = true;
+
+    const TABLES = [
+        { id: 'adminGateTable', hasAction: true },
+        { id: 'userGateTable', hasAction: false },
+        { id: 'adminInwardTable', hasAction: true },
+        { id: 'userInwardTable', hasAction: false }
+    ];
+
+    function formatDateFromRow(tr) {
+        const photoCell = tr.querySelector('img')?.closest('td');
+        const raw = (photoCell?.querySelector('div')?.innerText || '').trim();
+        if (!raw) return new Date().toLocaleDateString('en-GB');
+        const firstPart = raw.split(',')[0].trim();
+        return firstPart || raw;
+    }
+
+    function addDateColumnToTable(cfg) {
+        const tbody = document.getElementById(cfg.id);
+        const table = tbody?.closest('table');
+        const theadRow = table?.querySelector('thead tr');
+        if (!table || !tbody || !theadRow) return;
+
+        if (!theadRow.querySelector('th[data-fast-date="1"]')) {
+            const th = document.createElement('th');
+            th.className = 'p-3';
+            th.setAttribute('data-fast-date', '1');
+            th.textContent = 'Date';
+            if (cfg.hasAction && theadRow.children.length > 1) {
+                theadRow.insertBefore(th, theadRow.lastElementChild);
+            } else {
+                theadRow.appendChild(th);
+            }
+        }
+
+        const totalCols = theadRow.children.length;
+        Array.from(tbody.querySelectorAll('tr')).forEach((tr) => {
+            if (tr.querySelector('td[data-fast-date="1"]')) return;
+            if (tr.children.length === 1 && tr.firstElementChild.hasAttribute('colspan')) {
+                tr.firstElementChild.colSpan = totalCols;
+                return;
+            }
+            const td = document.createElement('td');
+            td.className = 'p-3 text-xs text-gray-700 whitespace-nowrap';
+            td.setAttribute('data-fast-date', '1');
+            td.textContent = formatDateFromRow(tr);
+
+            if (cfg.hasAction && tr.children.length > 1) {
+                tr.insertBefore(td, tr.lastElementChild);
+            } else {
+                tr.appendChild(td);
+            }
+        });
+    }
+
+    function syncDateColumns() {
+        TABLES.forEach(addDateColumnToTable);
+    }
+
+    function fastCompressFile(file, done) {
+        if (!file || !file.type.startsWith('image/')) return done(null);
+        const objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = function () {
+            try {
+                const maxSide = 720;
+                const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+                URL.revokeObjectURL(objectUrl);
+                done(dataUrl);
+            } catch (_) {
+                URL.revokeObjectURL(objectUrl);
+                done(null);
+            }
+        };
+        img.onerror = function () {
+            URL.revokeObjectURL(objectUrl);
+            done(null);
+        };
+        img.src = objectUrl;
+    }
+
+    if (typeof window.compressPhotoFile === 'function') {
+        window.compressPhotoFile = fastCompressFile;
+    }
+
+    // Pre-compress selected file on change so Save / Generate button clicks immediately
+    document.addEventListener('change', function (e) {
+        const input = e.target;
+        if (!(input instanceof HTMLInputElement) || input.type !== 'file') return;
+        if (!['inPhoto', 'userInPhoto', 'gpPhoto', 'userGpPhoto', 'courierPhoto'].includes(input.id)) return;
+        const file = input.files && input.files[0];
+        if (!file) return;
+        fastCompressFile(file, function (compressedDataUrl) {
+            if (!compressedDataUrl) return;
+            input.dataset.fastCompressedPhoto = compressedDataUrl;
+        });
+    }, true);
+
+    // Attach observers & initial sync
+    function boot() {
+        syncDateColumns();
+        TABLES.forEach((cfg) => {
+            const tbody = document.getElementById(cfg.id);
+            if (!tbody || tbody.dataset.fastDateObserved) return;
+            tbody.dataset.fastDateObserved = '1';
+            new MutationObserver(syncDateColumns).observe(tbody, { childList: true, subtree: false });
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot);
+    } else {
+        boot();
+    }
+    setInterval(syncDateColumns, 2500);
+})();
+</script>
+<!-- Add-on only: Fix missing/broken photos in Material Inward & Gate Pass without changing old code -->
+<script>
+(function () {
+    if (window.__fixInwardGatePassPhotoAddon) return;
+    window.__fixInwardGatePassPhotoAddon = true;
+
+    const PHOTO_TABLES = [
+        'adminInwardTable',
+        'userInwardTable',
+        'adminGateTable',
+        'userGateTable'
+    ];
+
+    function normalizePhotoSrc(src) {
+        if (!src) return '';
+        const s = String(src).trim();
+        if (!s || s === 'undefined' || s === 'null') return '';
+        if (s.startsWith('data:image') || s.startsWith('http://') || s.startsWith('https://') || s.startsWith('/')) {
+            return s;
+        }
+        return '/uploads/' + s.replace(/^\/+/, '');
+    }
+
+    function repairTablePhotos() {
+        PHOTO_TABLES.forEach((id) => {
+            const tbody = document.getElementById(id);
+            if (!tbody) return;
+            tbody.querySelectorAll('img').forEach((img) => {
+                const link = img.closest('a');
+                const currentSrc = img.getAttribute('src') || (link && link.getAttribute('href')) || '';
+                const fixed = normalizePhotoSrc(currentSrc);
+                if (fixed && img.getAttribute('src') !== fixed) {
+                    img.setAttribute('src', fixed);
+                    if (link) link.setAttribute('href', fixed);
+                }
+                if (!img.dataset.photoFallbackBound) {
+                    img.dataset.photoFallbackBound = '1';
+                    img.addEventListener('error', function () {
+                        const cell = img.closest('td');
+                        if (!cell || cell.querySelector('.addon-no-photo')) return;
+                        img.style.display = 'none';
+                        const badge = document.createElement('span');
+                        badge.className = 'addon-no-photo inline-block text-[10px] text-gray-400 italic';
+                        badge.textContent = 'No Photo';
+                        cell.prepend(badge);
+                    }, { once: true });
+                }
+            });
+        });
+    }
+
+    // Intercept POST /api/inward/add and /api/gatepass/add to attach fastCompressedPhoto if missing
+    const origFetch = window.fetch;
+    window.fetch = function (url, options = {}) {
+        try {
+            const method = String(options.method || 'GET').toUpperCase();
+            const urlStr = typeof url === 'string' ? url : '';
+            if (method === 'POST' && (urlStr.includes('/api/inward/add') || urlStr.includes('/api/gatepass/add'))) {
+                const isInward = urlStr.includes('/api/inward/add');
+                const inputIds = isInward ? ['inPhoto', 'userInPhoto'] : ['gpPhoto', 'userGpPhoto'];
+                const fileInput = inputIds.map((i) => document.getElementById(i)).find((el) => el && el.files && el.files[0]);
+                const cached = fileInput && fileInput.dataset ? fileInput.dataset.fastCompressedPhoto : '';
+                if (cached && typeof options.body === 'string') {
+                    const parsed = JSON.parse(options.body);
+                    if (!parsed.photo) {
+                        parsed.photo = cached;
+                        options = { ...options, body: JSON.stringify(parsed) };
+                    }
+                }
+            }
+        } catch (_) {}
+        return origFetch.call(this, url, options).then((res) => {
+            setTimeout(repairTablePhotos, 400);
+            return res;
+        });
+    };
+
+    function boot() {
+        repairTablePhotos();
+        PHOTO_TABLES.forEach((id) => {
+            const tbody = document.getElementById(id);
+            if (!tbody || tbody.dataset.photoAddonObserved) return;
+            tbody.dataset.photoAddonObserved = '1';
+            new MutationObserver(repairTablePhotos).observe(tbody, { childList: true, subtree: true });
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot);
+    } else {
+        boot();
+    }
+    setInterval(repairTablePhotos, 2000);
+})();
+</script>
+<!-- Add-on only: Prevent mobile requisition cart loop/unselect during re-render & touch scroll -->
+<script>
+(function () {
+    if (window.__mobileCartLockAddon) return;
+    window.__mobileCartLockAddon = true;
+
+    const selectedKeys = new Set();
+    let lastTouchEnd = 0;
+    let isSyncing = false;
+
+    function getRowKey(el) {
+        const tr = el.closest('tr');
+        if (!tr) return '';
+        const idAttr = tr.getAttribute('data-item-id') || tr.dataset.itemId || '';
+        if (idAttr) return 'id:' + idAttr;
+        const cells = Array.from(tr.children).map((c) => (c.innerText || '').trim()).filter(Boolean);
+        return 'row:' + cells.slice(0, 3).join('|');
+    }
+
+    function captureCheckedBoxes() {
+        document.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+            if (!cb.closest('table')) return;
+            const key = getRowKey(cb);
+            if (!key) return;
+            if (cb.checked) selectedKeys.add(key);
+        });
+    }
+
+    function restoreCheckedBoxes() {
+        if (isSyncing || selectedKeys.size === 0) return;
+        isSyncing = true;
+        try {
+            document.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+                if (!cb.closest('table')) return;
+                const key = getRowKey(cb);
+                if (key && selectedKeys.has(key) && !cb.checked) {
+                    cb.checked = true;
+                    cb.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            });
+        } finally {
+            setTimeout(() => { isSyncing = false; }, 120);
+        }
+    }
+
+    // Stop rapid duplicate tap/loop on checkboxes inside requisition tables
+    document.addEventListener('touchend', function (e) {
+        const cb = e.target && e.target.closest ? e.target.closest('table input[type="checkbox"]') : null;
+        if (!cb) return;
+        const now = Date.now();
+        if (now - lastTouchEnd < 350) {
+            e.preventDefault();
+            return;
+        }
+        lastTouchEnd = now;
+    }, { passive: false });
+
+    document.addEventListener('change', function (e) {
+        const cb = e.target;
+        if (!(cb instanceof HTMLInputElement) || cb.type !== 'checkbox' || !cb.closest('table')) return;
+        const key = getRowKey(cb);
+        if (!key) return;
+        if (cb.checked) selectedKeys.add(key);
+        else selectedKeys.delete(key);
+    }, true);
+
+    // Clear saved selection only after successful order submission
+    const origFetch = window.fetch;
+    window.fetch = function (url, options = {}) {
+        const urlStr = typeof url === 'string' ? url : '';
+        const method = String(options.method || 'GET').toUpperCase();
+        return origFetch.call(this, url, options).then((res) => {
+            if (res.ok && method === 'POST' && (urlStr.includes('/api/orders/create') || urlStr.includes('/api/orders/bulk'))) {
+                selectedKeys.clear();
+            } else {
+                setTimeout(restoreCheckedBoxes, 250);
+            }
+            return res;
+        });
+    };
+
+    function boot() {
+        captureCheckedBoxes();
+        const observer = new MutationObserver(() => {
+            if (selectedKeys.size > 0) {
+                requestAnimationFrame(restoreCheckedBoxes);
+            }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot);
+    } else {
+        boot();
+    }
+})();
+</script>
 </body>
 </html>
