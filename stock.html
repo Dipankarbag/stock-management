@@ -3209,5 +3209,1564 @@
     }, { passive: false });
 })();
 </script>
+
+<!-- Add-on only: A4 Printable Gate Pass Form (RGP / NRGP) without touching existing code -->
+<style>
+@media print {
+    body.gp-printing > *:not(#gpA4PrintOverlay) {
+        display: none !important;
+    }
+    body.gp-printing {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+    body.gp-printing::before {
+        display: none !important;
+    }
+    #gpA4PrintOverlay {
+        position: static !important;
+        background: #ffffff !important;
+        padding: 0 !important;
+        display: block !important;
+        overflow: visible !important;
+    }
+    #gpA4PrintToolbar {
+        display: none !important;
+    }
+    #gpA4Sheet {
+        box-shadow: none !important;
+        border: none !important;
+        margin: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        min-height: auto !important;
+        padding: 10mm !important;
+    }
+}
+</style>
+<script>
+(function () {
+    if (window.__gpA4PrintAddonInstalled) return;
+    window.__gpA4PrintAddonInstalled = true;
+
+    function ensureOverlay() {
+        let overlay = document.getElementById('gpA4PrintOverlay');
+        if (overlay) return overlay;
+
+        overlay = document.createElement('div');
+        overlay.id = 'gpA4PrintOverlay';
+        overlay.className = 'hidden fixed inset-0 bg-slate-900/75 z-[9999] overflow-y-auto p-4 sm:p-6 flex flex-col items-center';
+        overlay.innerHTML = `
+            <div id="gpA4PrintToolbar" class="w-full max-w-[210mm] flex justify-between items-center bg-white rounded-xl shadow-lg px-4 py-2.5 mb-3 border border-gray-200">
+                <div class="text-xs font-bold text-slate-700"><i class="fa-solid fa-print text-blue-600 mr-1.5"></i>A4 Gate Pass Print Preview</div>
+                <div class="flex gap-2">
+                    <button type="button" id="gpA4DoPrintBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow">
+                        <i class="fa-solid fa-print mr-1"></i>Print / Save PDF
+                    </button>
+                    <button type="button" id="gpA4CloseBtn" class="bg-slate-200 hover:bg-slate-300 text-slate-800 px-3.5 py-1.5 rounded-lg text-xs font-bold">
+                        Close
+                    </button>
+                </div>
+            </div>
+
+            <div id="gpA4Sheet" class="bg-white w-full max-w-[210mm] min-h-[297mm] p-8 rounded-lg shadow-2xl border border-gray-300 text-slate-900 flex flex-col justify-between" style="box-sizing:border-box;font-family:Arial,Helvetica,sans-serif;">
+                <div>
+                    <!-- Header -->
+                    <div class="flex items-start justify-between border-b-2 border-slate-800 pb-4 mb-4">
+                        <div class="flex items-center gap-3">
+                            <div class="w-12 h-12 rounded-xl bg-blue-100 border border-blue-200 flex items-center justify-center text-blue-700 text-2xl">
+                                <i class="fa-solid fa-clipboard-user"></i>
+                            </div>
+                            <div>
+                                <h1 class="text-xl font-extrabold tracking-tight text-slate-900">GATE PASS MANAGEMENT (RGP / NRGP)</h1>
+                                <p class="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">Official Gate Pass Form / Material Movement Permit</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Pass No / Date / Time Box -->
+                    <div class="flex justify-end mb-4">
+                        <div class="border border-slate-400 rounded-lg overflow-hidden text-xs min-w-[270px]">
+                            <div class="px-3 py-1.5 border-b border-slate-300 font-bold bg-slate-50">
+                                PASS NO: <span id="gpA4PassNo" class="font-mono text-blue-700">---</span>
+                            </div>
+                            <div class="grid grid-cols-2 divide-x divide-slate-300">
+                                <div class="px-3 py-1.5"><b>DATE:</b> <span id="gpA4Date">---</span></div>
+                                <div class="px-3 py-1.5"><b>TIME:</b> <span id="gpA4Time">---</span></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Main Grid -->
+                    <div class="border border-slate-400 rounded-lg overflow-hidden mb-4">
+                        <div class="bg-blue-50 border-b border-slate-400 px-3 py-2 flex items-center gap-2">
+                            <span class="w-1.5 h-4 bg-blue-600 rounded-sm inline-block"></span>
+                            <span class="font-extrabold text-xs tracking-wide uppercase text-slate-800">Gate Pass Details</span>
+                        </div>
+
+                        <div class="grid grid-cols-3 divide-x divide-y divide-slate-300 text-xs">
+                            <div class="p-3">
+                                <div class="text-[10px] font-bold uppercase text-slate-500 mb-2">Type (RGP / NRGP)</div>
+                                <div class="space-y-1.5 font-bold text-slate-800">
+                                    <div class="flex items-center gap-2">
+                                        <span id="gpA4ChkNRGP" class="inline-flex items-center justify-center w-4 h-4 border border-slate-700 rounded-sm text-[11px]"></span>
+                                        <span>NRGP (Non-Returnable)</span>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <span id="gpA4ChkRGP" class="inline-flex items-center justify-center w-4 h-4 border border-slate-700 rounded-sm text-[11px]"></span>
+                                        <span>RGP (Returnable)</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="p-3">
+                                <div class="text-[10px] font-bold uppercase text-slate-500 mb-1.5">To Location</div>
+                                <div id="gpA4Location" class="text-sm font-semibold text-slate-900 min-h-[42px] break-words">---</div>
+                            </div>
+                            <div class="p-3">
+                                <div class="text-[10px] font-bold uppercase text-slate-500 mb-1.5">Goods Description</div>
+                                <div id="gpA4Desc" class="text-sm font-semibold text-slate-900 min-h-[42px] break-words">---</div>
+                            </div>
+
+                            <div class="p-3">
+                                <div class="text-[10px] font-bold uppercase text-slate-500 mb-1.5">Quantity</div>
+                                <div id="gpA4Qty" class="text-sm font-bold text-blue-700">---</div>
+                            </div>
+                            <div class="p-3">
+                                <div class="text-[10px] font-bold uppercase text-slate-500 mb-1.5">Item Number</div>
+                                <div id="gpA4ItemNo" class="text-sm font-semibold text-slate-900 font-mono">---</div>
+                            </div>
+                            <div class="p-3">
+                                <div class="text-[10px] font-bold uppercase text-slate-500 mb-1.5">Requester Name</div>
+                                <div id="gpA4Requester" class="text-sm font-semibold text-slate-900">---</div>
+                            </div>
+
+                            <div class="p-3">
+                                <div class="text-[10px] font-bold uppercase text-slate-500 mb-1.5">Receiver &amp; Mobile</div>
+                                <div id="gpA4Receiver" class="text-sm font-semibold text-slate-900 break-words">---</div>
+                            </div>
+                            <div class="p-3">
+                                <div class="text-[10px] font-bold uppercase text-slate-500 mb-1.5">Security Check By Name</div>
+                                <div id="gpA4Security" class="text-sm font-semibold text-slate-900">---</div>
+                            </div>
+                            <div class="p-3">
+                                <div class="text-[10px] font-bold uppercase text-slate-500 mb-1.5">Approval Name</div>
+                                <div id="gpA4Approval" class="text-sm font-semibold text-slate-900">---</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Photo & Remarks -->
+                    <div class="grid grid-cols-3 gap-4 mb-6">
+                        <div class="border border-slate-400 rounded-lg overflow-hidden">
+                            <div class="bg-slate-50 border-b border-slate-300 px-3 py-1.5 text-[10px] font-bold uppercase text-slate-600">
+                                Item Photo / Attachment
+                            </div>
+                            <div class="p-3 flex items-center justify-center min-h-[150px] bg-white">
+                                <img id="gpA4Photo" src="" alt="Item Photo" class="max-h-[140px] max-w-full object-contain rounded border border-slate-200 hidden" />
+                                <div id="gpA4NoPhoto" class="text-[11px] text-slate-400 text-center border-2 border-dashed border-slate-300 rounded-lg p-5 w-full">
+                                    <i class="fa-solid fa-camera text-xl mb-1 block"></i>
+                                    Attach Item Photo Here
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-span-2 border border-slate-400 rounded-lg overflow-hidden flex flex-col">
+                            <div class="bg-slate-50 border-b border-slate-300 px-3 py-1.5 text-[10px] font-bold uppercase text-slate-600">
+                                Purpose / Remarks
+                            </div>
+                            <div class="p-3 flex-1 flex flex-col justify-between space-y-5">
+                                <div class="border-b border-slate-300 h-5"></div>
+                                <div class="border-b border-slate-300 h-5"></div>
+                                <div class="border-b border-slate-300 h-5"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Signatures Footer -->
+                <div class="pt-10">
+                    <div class="grid grid-cols-3 gap-8 text-center text-[11px] font-bold text-slate-700">
+                        <div>
+                            <div class="border-t border-slate-500 pt-2">REQUESTER SIGNATURE</div>
+                        </div>
+                        <div>
+                            <div class="border-t border-slate-500 pt-2">SECURITY OFFICER SIGNATURE &amp; STAMP</div>
+                        </div>
+                        <div>
+                            <div class="border-t border-slate-500 pt-2">AUTHORISED SIGNATORY</div>
+                        </div>
+                    </div>
+                    <div class="mt-6 text-center">
+                        <div class="inline-block bg-blue-600 text-white text-xs font-extrabold px-6 py-1.5 rounded-t-md tracking-wider">
+                            GATE PASS COPY
+                        </div>
+                        <div class="text-[10px] text-slate-500 mt-1 uppercase tracking-widest">For Office &amp; Security Use Only</div>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        document.getElementById('gpA4CloseBtn').addEventListener('click', closeA4Overlay);
+        document.getElementById('gpA4DoPrintBtn').addEventListener('click', function () {
+            document.body.classList.add('gp-printing');
+            setTimeout(() => {
+                window.print();
+                setTimeout(() => document.body.classList.remove('gp-printing'), 200);
+            }, 100);
+        });
+        overlay.addEventListener('click', function (e) {
+            if (e.target === overlay) closeA4Overlay();
+        });
+
+        return overlay;
+    }
+
+    function closeA4Overlay() {
+        const overlay = document.getElementById('gpA4PrintOverlay');
+        if (overlay) overlay.classList.add('hidden');
+        document.body.classList.remove('gp-printing');
+    }
+
+    function splitDateTime(rawTs) {
+        if (!rawTs) {
+            const now = new Date();
+            return { date: now.toLocaleDateString('en-GB'), time: now.toLocaleTimeString() };
+        }
+        const str = String(rawTs).trim();
+        if (str.includes(',')) {
+            const parts = str.split(',');
+            return { date: parts[0].trim(), time: parts.slice(1).join(',').trim() };
+        }
+        return { date: str, time: '' };
+    }
+
+    window.openGatePassA4Print = function (data) {
+        const overlay = ensureOverlay();
+        const type = String(data.type || 'NRGP').toUpperCase();
+        const dt = splitDateTime(data.timestamp);
+
+        document.getElementById('gpA4PassNo').textContent = data.id || ('GP-' + Math.floor(1000 + Math.random() * 9000));
+        document.getElementById('gpA4Date').textContent = dt.date || '---';
+        document.getElementById('gpA4Time').textContent = dt.time || '---';
+        document.getElementById('gpA4ChkNRGP').textContent = type === 'NRGP' ? '✓' : '';
+        document.getElementById('gpA4ChkRGP').textContent = type === 'RGP' ? '✓' : '';
+        document.getElementById('gpA4Location').textContent = data.location || '---';
+        document.getElementById('gpA4Desc').textContent = data.desc || '---';
+        document.getElementById('gpA4Qty').textContent = data.qty || '---';
+        document.getElementById('gpA4ItemNo').textContent = data.itemNo || '---';
+        document.getElementById('gpA4Requester').textContent = data.requester || '---';
+        document.getElementById('gpA4Receiver').textContent = data.receiverMobile || '---';
+        document.getElementById('gpA4Security').textContent = data.security || '---';
+        document.getElementById('gpA4Approval').textContent = data.approval || '---';
+
+        const imgEl = document.getElementById('gpA4Photo');
+        const noImgEl = document.getElementById('gpA4NoPhoto');
+        if (data.photo && String(data.photo).trim() && !String(data.photo).includes('undefined')) {
+            imgEl.src = data.photo;
+            imgEl.classList.remove('hidden');
+            noImgEl.classList.add('hidden');
+        } else {
+            imgEl.src = '';
+            imgEl.classList.add('hidden');
+            noImgEl.classList.remove('hidden');
+        }
+
+        overlay.classList.remove('hidden');
+    };
+
+    function addPrintButtonsToGateTable(tbodyId, isAdminTable) {
+        const tbody = document.getElementById(tbodyId);
+        if (!tbody) return;
+        const theadRow = tbody.closest('table')?.querySelector('thead tr');
+        if (theadRow && !theadRow.querySelector('th[data-gp-print-col="1"]') && !isAdminTable) {
+            const th = document.createElement('th');
+            th.className = 'p-3 text-center';
+            th.setAttribute('data-gp-print-col', '1');
+            th.textContent = 'Print';
+            theadRow.appendChild(th);
+        }
+
+        const totalCols = theadRow ? theadRow.children.length : 11;
+        tbody.querySelectorAll('tr').forEach((tr) => {
+            if (tr.querySelector('.gp-a4-print-btn')) return;
+            if (tr.children.length === 1 && tr.firstElementChild.hasAttribute('colspan')) {
+                tr.firstElementChild.colSpan = totalCols;
+                return;
+            }
+            const tds = tr.querySelectorAll('td');
+            if (tds.length < 9) return;
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'gp-a4-print-btn bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-[10px] font-bold ml-1 inline-flex items-center gap-1';
+            btn.title = 'Print A4 Gate Pass';
+            btn.innerHTML = '<i class="fa-solid fa-print"></i>A4';
+            btn.addEventListener('click', function () {
+                const img = tr.querySelector('img');
+                const tsDiv = img?.closest('td')?.querySelector('div');
+                window.openGatePassA4Print({
+                    id: 'GP-PRINT',
+                    type: tds[0]?.innerText.trim(),
+                    location: tds[1]?.innerText.trim(),
+                    desc: tds[2]?.innerText.trim(),
+                    qty: tds[3]?.innerText.trim(),
+                    itemNo: tds[4]?.innerText.trim(),
+                    requester: tds[5]?.innerText.trim(),
+                    receiverMobile: tds[6]?.innerText.trim(),
+                    security: tds[7]?.innerText.trim(),
+                    approval: tds[9]?.innerText.trim(),
+                    photo: img ? (img.getAttribute('src') || '') : '',
+                    timestamp: tsDiv ? tsDiv.innerText.trim() : ''
+                });
+            });
+
+            if (isAdminTable) {
+                const actionTd = tr.lastElementChild;
+                if (actionTd) actionTd.appendChild(btn);
+            } else {
+                const td = document.createElement('td');
+                td.className = 'p-3 text-center';
+                td.appendChild(btn);
+                tr.appendChild(td);
+            }
+        });
+    }
+
+    function addPreviewButtonToForm(formEl, prefix) {
+        if (!formEl || formEl.querySelector('.gp-form-a4-btn')) return;
+        const submitBtn = formEl.querySelector('button[type="submit"]');
+        if (!submitBtn) return;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gp-form-a4-btn ml-2 bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded text-xs font-bold shadow';
+        btn.innerHTML = '<i class="fa-solid fa-print mr-1"></i>Preview A4 Form';
+        btn.addEventListener('click', function () {
+            const photoInput = document.getElementById(prefix + 'Photo');
+            const cachedPhoto = (photoInput && photoInput.dataset && photoInput.dataset.fastCompressedPhoto) || '';
+            window.openGatePassA4Print({
+                id: 'GP-DRAFT',
+                type: document.getElementById(prefix + 'Type')?.value || 'NRGP',
+                location: document.getElementById(prefix + 'Location')?.value.trim() || '',
+                desc: document.getElementById(prefix + 'Desc')?.value.trim() || '',
+                qty: document.getElementById(prefix + 'Qty')?.value.trim() || '',
+                itemNo: document.getElementById(prefix + 'ItemNo')?.value.trim() || '',
+                requester: document.getElementById(prefix + 'Requester')?.value.trim() || '',
+                receiverMobile: document.getElementById(prefix + 'ReceiverMobile')?.value.trim() || '',
+                security: document.getElementById(prefix + 'Security')?.value.trim() || '',
+                approval: document.getElementById(prefix + 'Approval')?.value.trim() || '',
+                photo: cachedPhoto,
+                timestamp: new Date().toLocaleString()
+            });
+        });
+        submitBtn.insertAdjacentElement('afterend', btn);
+    }
+
+    function boot() {
+        addPrintButtonsToGateTable('adminGateTable', true);
+        addPrintButtonsToGateTable('userGateTable', false);
+        addPreviewButtonToForm(document.querySelector('#tabGatePass form'), 'gp');
+        addPreviewButtonToForm(document.querySelector('#userPageGate form'), 'userGp');
+
+        ['adminGateTable', 'userGateTable'].forEach((id) => {
+            const tbody = document.getElementById(id);
+            if (!tbody || tbody.dataset.gpA4Observed) return;
+            tbody.dataset.gpA4Observed = '1';
+            new MutationObserver(function () {
+                addPrintButtonsToGateTable(id, id === 'adminGateTable');
+            }).observe(tbody, { childList: true, subtree: false });
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot);
+    } else {
+        boot();
+    }
+    setInterval(function () {
+        addPrintButtonsToGateTable('adminGateTable', true);
+        addPrintButtonsToGateTable('userGateTable', false);
+    }, 2500);
+})();
+</script>
+
+
+<!-- Add-on only: Auto-series Unique No (M2k/HO/26-27/0001) + Mobile Number for Gate Pass without touching existing code -->
+<script>
+(function () {
+    if (window.__gpM2kSeriesAndMobileAddon) return;
+    window.__gpM2kSeriesAndMobileAddon = true;
+
+    const SERIES_PREFIX = 'M2k/HO/26-27/';
+    const STORAGE_KEY = 'gpM2kSeriesSeq_v1';
+    const ASSIGNED_MAP_KEY = 'gpM2kAssignedIds_v1';
+
+    function loadAssignedMap() {
+        try { return JSON.parse(localStorage.getItem(ASSIGNED_MAP_KEY) || '{}'); } catch (_) { return {}; }
+    }
+    function saveAssignedMap(map) {
+        try { localStorage.setItem(ASSIGNED_MAP_KEY, JSON.stringify(map)); } catch (_) {}
+    }
+    function getSeq() {
+        try {
+            const n = parseInt(localStorage.getItem(STORAGE_KEY) || '0', 10);
+            return Number.isFinite(n) && n >= 0 ? n : 0;
+        } catch (_) { return 0; }
+    }
+    function setSeq(n) {
+        try { localStorage.setItem(STORAGE_KEY, String(Math.max(0, n))); } catch (_) {}
+    }
+    function formatPassNo(seq) {
+        return SERIES_PREFIX + String(seq).padStart(4, '0');
+    }
+
+    function syncSeqFromDom() {
+        let maxSeq = getSeq();
+        document.querySelectorAll('[data-gp-m2k-no]').forEach((el) => {
+            const txt = (el.textContent || '').trim();
+            const m = txt.match(/M2k\/HO\/26-27\/(\d+)/i);
+            if (m) {
+                const num = parseInt(m[1], 10);
+                if (num > maxSeq) maxSeq = num;
+            }
+        });
+        setSeq(maxSeq);
+        return maxSeq;
+    }
+
+    function nextPassNo() {
+        const next = syncSeqFromDom() + 1;
+        setSeq(next);
+        return formatPassNo(next);
+    }
+
+    function peekNextPassNo() {
+        return formatPassNo(syncSeqFromDom() + 1);
+    }
+
+    function ensureMobileField(formEl, prefix) {
+        if (!formEl || formEl.querySelector('.gp-mobile-addon-wrap')) return;
+        const receiverInput = document.getElementById(prefix + 'ReceiverMobile');
+        if (!receiverInput) return;
+
+        const wrap = document.createElement('div');
+        wrap.className = 'gp-mobile-addon-wrap';
+        wrap.innerHTML =
+            '<label class="block text-[10px] font-bold uppercase mb-1">Mobile Number</label>' +
+            '<input type="tel" id="' + prefix + 'MobileAddon" placeholder="e.g. 9876543210" class="w-full border rounded p-2 text-xs bg-white" />';
+        receiverInput.closest('div').insertAdjacentElement('afterend', wrap);
+
+        if (!formEl.querySelector('.gp-series-badge')) {
+            const badge = document.createElement('div');
+            badge.className = 'gp-series-badge text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-3 py-1.5 inline-flex items-center gap-1.5 ml-2';
+            badge.innerHTML = '<span>Unique No:</span><span class="font-mono" data-gp-next-series>' + peekNextPassNo() + '</span>';
+            const submitBtn = formEl.querySelector('button[type="submit"]');
+            if (submitBtn) submitBtn.insertAdjacentElement('afterend', badge);
+        }
+    }
+
+    function updateSeriesBadges() {
+        const nextStr = peekNextPassNo();
+        document.querySelectorAll('[data-gp-next-series]').forEach((el) => {
+            el.textContent = nextStr;
+        });
+    }
+
+    function getRowKey(tr) {
+        const tds = Array.from(tr.querySelectorAll('td')).filter((td) => !td.hasAttribute('data-gp-m2k-col') && !td.hasAttribute('data-fast-date'));
+        return tds.slice(0, 6).map((td) => (td.innerText || '').trim()).join('|');
+    }
+
+    function decorateGateTable(tbodyId) {
+        const tbody = document.getElementById(tbodyId);
+        if (!tbody) return;
+        const table = tbody.closest('table');
+        const theadRow = table?.querySelector('thead tr');
+        if (theadRow && !theadRow.querySelector('th[data-gp-m2k-head="1"]')) {
+            const th = document.createElement('th');
+            th.className = 'p-3 font-mono';
+            th.setAttribute('data-gp-m2k-head', '1');
+            th.textContent = 'Unique No';
+            theadRow.insertBefore(th, theadRow.firstElementChild);
+        }
+
+        const assignedMap = loadAssignedMap();
+        let changed = false;
+        const totalCols = theadRow ? theadRow.children.length : 12;
+
+        Array.from(tbody.querySelectorAll('tr')).forEach((tr) => {
+            if (tr.querySelector('td[data-gp-m2k-col="1"]')) return;
+            if (tr.children.length === 1 && tr.firstElementChild.hasAttribute('colspan')) {
+                tr.firstElementChild.colSpan = totalCols;
+                return;
+            }
+            const key = getRowKey(tr);
+            let passNo = assignedMap[key];
+            if (!passNo) {
+                passNo = nextPassNo();
+                assignedMap[key] = passNo;
+                changed = true;
+            }
+            const td = document.createElement('td');
+            td.className = 'p-3 font-mono text-[11px] font-bold text-blue-700 whitespace-nowrap';
+            td.setAttribute('data-gp-m2k-col', '1');
+            td.setAttribute('data-gp-m2k-no', passNo);
+            td.textContent = passNo;
+            tr.insertBefore(td, tr.firstElementChild);
+        });
+
+        if (changed) saveAssignedMap(assignedMap);
+        updateSeriesBadges();
+    }
+
+    // Wrap fetch for /api/gatepass/add to merge mobile number & attach unique series no if not present
+    const origFetch = window.fetch;
+    window.fetch = function (url, options = {}) {
+        try {
+            const method = String(options.method || 'GET').toUpperCase();
+            const urlStr = typeof url === 'string' ? url : '';
+            if (method === 'POST' && urlStr.includes('/api/gatepass/add') && typeof options.body === 'string') {
+                const parsed = JSON.parse(options.body);
+                const mobileEl = document.getElementById('gpMobileAddon') || document.getElementById('userGpMobileAddon');
+                const mobileVal = (mobileEl && mobileEl.value || '').trim();
+                if (mobileVal) {
+                    parsed.mobile = mobileVal;
+                    if (parsed.receiverMobile && !String(parsed.receiverMobile).includes(mobileVal)) {
+                        parsed.receiverMobile = parsed.receiverMobile + ' (' + mobileVal + ')';
+                    }
+                }
+                if (!parsed.passNo && !parsed.uniqueNo) {
+                    const autoNo = nextPassNo();
+                    parsed.passNo = autoNo;
+                    parsed.uniqueNo = autoNo;
+                    if (parsed.id) {
+                        const map = loadAssignedMap();
+                        map[parsed.id] = autoNo;
+                        saveAssignedMap(map);
+                    }
+                }
+                options = { ...options, body: JSON.stringify(parsed) };
+            }
+        } catch (_) {}
+        return origFetch.call(this, url, options).then((res) => {
+            setTimeout(() => {
+                decorateGateTable('adminGateTable');
+                decorateGateTable('userGateTable');
+            }, 350);
+            return res;
+        });
+    };
+
+    // Enhance openGatePassA4Print to use M2k series & show mobile number
+    const prevOpenPrint = window.openGatePassA4Print;
+    if (typeof prevOpenPrint === 'function') {
+        window.openGatePassA4Print = function (data) {
+            const mobileEl = document.getElementById('gpMobileAddon') || document.getElementById('userGpMobileAddon');
+            const mobileVal = (data && data.mobile) || (mobileEl && mobileEl.value && mobileEl.value.trim()) || '';
+            const payload = Object.assign({}, data || {});
+            if (!payload.id || payload.id === 'GP-DRAFT' || payload.id === 'GP-PRINT') {
+                payload.id = peekNextPassNo();
+            }
+            if (mobileVal && payload.receiverMobile && !String(payload.receiverMobile).includes(mobileVal)) {
+                payload.receiverMobile = payload.receiverMobile + ' | Mob: ' + mobileVal;
+            } else if (mobileVal && !payload.receiverMobile) {
+                payload.receiverMobile = 'Mob: ' + mobileVal;
+            }
+            prevOpenPrint(payload);
+        };
+    }
+
+    function boot() {
+        ensureMobileField(document.querySelector('#tabGatePass form'), 'gp');
+        ensureMobileField(document.querySelector('#userPageGate form'), 'userGp');
+        decorateGateTable('adminGateTable');
+        decorateGateTable('userGateTable');
+        updateSeriesBadges();
+
+        ['adminGateTable', 'userGateTable'].forEach((id) => {
+            const tbody = document.getElementById(id);
+            if (!tbody || tbody.dataset.gpM2kObserved) return;
+            tbody.dataset.gpM2kObserved = '1';
+            new MutationObserver(function () {
+                decorateGateTable(id);
+            }).observe(tbody, { childList: true, subtree: false });
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot);
+    } else {
+        boot();
+    }
+    setInterval(function () {
+        ensureMobileField(document.querySelector('#tabGatePass form'), 'gp');
+        ensureMobileField(document.querySelector('#userPageGate form'), 'userGp');
+        decorateGateTable('adminGateTable');
+        decorateGateTable('userGateTable');
+    }, 2500);
+})();
+</script>
+<!-- Add-on only: Compact Gate Pass table spacing & sizing -->
+<style>
+#adminGateTable, #userGateTable,
+#adminGateTable th, #userGateTable th,
+#adminGateTable td, #userGateTable td {
+    padding: 4px 6px !important;
+    font-size: 10.5px !important;
+    line-height: 1.2 !important;
+    white-space: nowrap;
+}
+#adminGateTable td:nth-child(4), #userGateTable td:nth-child(4),
+#adminGateTable td:nth-child(5), #userGateTable td:nth-child(5),
+#adminGateTable td:nth-child(8), #userGateTable td:nth-child(8) {
+    max-width: 115px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#adminGateTable img, #userGateTable img {
+    width: 24px !important;
+    height: 24px !important;
+}
+#adminGateTable .gp-a4-print-btn, #userGateTable .gp-a4-print-btn {
+    padding: 2px 5px !important;
+    font-size: 9px !important;
+}
+</style>
+<script>
+(function () {
+    function compactGateTables() {
+        ['adminGateTable', 'userGateTable'].forEach((id) => {
+            const tbody = document.getElementById(id);
+            const table = tbody && tbody.closest('table');
+            if (!table) return;
+            table.style.tableLayout = 'auto';
+            table.querySelectorAll('thead th').forEach((th) => {
+                th.classList.remove('p-3');
+                th.style.padding = '5px 6px';
+                th.style.fontSize = '10px';
+            });
+            tbody.querySelectorAll('td').forEach((td) => {
+                td.classList.remove('p-3');
+            });
+        });
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', compactGateTables);
+    } else {
+        compactGateTables();
+    }
+    setInterval(compactGateTables, 2000);
+})();
+</script>
+<!-- Add-on only: Vendor Dropdown + Bill Status Options + Both-Admin Inline Status Dropdown -->
+<script>
+(function () {
+    const STATUS_OPTIONS = ['Submitted', 'Process', 'Hold', 'Compliance', 'Payment'];
+    const STORAGE_KEY = 'bill_status_overrides_v1';
+    const CUSTOM_VENDORS_KEY = 'bill_custom_vendors_v1';
+
+    function loadMap(key) {
+        try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (_) { return {}; }
+    }
+    function saveMap(key, val) {
+        try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
+    }
+    function loadList(key) {
+        try { return JSON.parse(localStorage.getItem(key) || '[]') || []; } catch (_) { return []; }
+    }
+    function saveList(key, val) {
+        try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
+    }
+
+    function getCurrentActor() {
+        try {
+            const u = JSON.parse(localStorage.getItem('currentUser') || localStorage.getItem('loggedInUser') || 'null');
+            if (u) return { name: u.name || 'Admin', email: u.email || '', role: String(u.role || 'ADMIN').toUpperCase() };
+        } catch (_) {}
+        return { name: 'Admin', email: '', role: 'ADMIN' };
+    }
+
+    function collectVendors() {
+        const set = new Set(loadList(CUSTOM_VENDORS_KEY));
+        const tbody = document.querySelector('#billTableBody, table[id*="bill"] tbody');
+        if (tbody) {
+            tbody.querySelectorAll('tr').forEach((tr) => {
+                const vendorCell = tr.cells && tr.cells[1];
+                const txt = (vendorCell && vendorCell.textContent || '').trim();
+                if (txt && txt !== '-') set.add(txt);
+            });
+        }
+        if (Array.isArray(window.appState && window.appState.billTracking)) {
+            window.appState.billTracking.forEach((b) => {
+                if (b && b.vendor) set.add(String(b.vendor).trim());
+            });
+        }
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+    }
+
+    function upgradeVendorInputToDropdown() {
+        const formContainers = Array.from(document.querySelectorAll('label, div, section')).filter((el) =>
+            /vendor\s*name/i.test((el.textContent || '').slice(0, 40))
+        );
+        let input = null;
+        for (const el of formContainers) {
+            const candidate = el.querySelector('input[type="text"], input:not([type]), select');
+            if (candidate && /vendor/i.test((candidate.placeholder || candidate.id || candidate.name || '') + ' ' + (el.textContent || ''))) {
+                input = candidate;
+                break;
+            }
+        }
+        if (!input) {
+            input = document.querySelector('input[placeholder*="Vendor" i], #billVendor, #vendorName');
+        }
+        if (!input) return;
+
+        let select = document.getElementById('addonBillVendorSelect');
+        if (!select) {
+            select = document.createElement('select');
+            select.id = 'addonBillVendorSelect';
+            select.className = input.className || 'w-full border rounded px-3 py-2 text-sm bg-white';
+            input.style.display = 'none';
+            input.parentNode.insertBefore(select, input.nextSibling);
+
+            select.addEventListener('change', () => {
+                if (select.value === '__ADD_NEW__') {
+                    const newVendor = prompt('Enter new Vendor Name:');
+                    if (newVendor && newVendor.trim()) {
+                        const clean = newVendor.trim();
+                        const list = loadList(CUSTOM_VENDORS_KEY);
+                        if (!list.includes(clean)) {
+                            list.push(clean);
+                            saveList(CUSTOM_VENDORS_KEY, list);
+                        }
+                        input.value = clean;
+                        syncVendorOptions(clean);
+                    } else {
+                        select.value = input.value || '';
+                    }
+                } else {
+                    input.value = select.value;
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            });
+        }
+
+        function syncVendorOptions(preferredValue) {
+            const vendors = collectVendors();
+            const currentVal = preferredValue !== undefined ? preferredValue : (input.value || select.value || '');
+            select.innerHTML = '';
+
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = 'Select Vendor Name';
+            select.appendChild(placeholder);
+
+            vendors.forEach((v) => {
+                const opt = document.createElement('option');
+                opt.value = v;
+                opt.textContent = v;
+                select.appendChild(opt);
+            });
+
+            const addOpt = document.createElement('option');
+            addOpt.value = '__ADD_NEW__';
+            addOpt.textContent = '+ Add New Vendor...';
+            select.appendChild(addOpt);
+
+            if (currentVal && vendors.includes(currentVal)) {
+                select.value = currentVal;
+            } else if (currentVal) {
+                const extra = document.createElement('option');
+                extra.value = currentVal;
+                extra.textContent = currentVal;
+                select.insertBefore(extra, addOpt);
+                select.value = currentVal;
+            } else {
+                select.value = '';
+            }
+        }
+
+        syncVendorOptions(input.value);
+    }
+
+    function upgradePaymentStatusDropdown() {
+        const selects = Array.from(document.querySelectorAll('select')).filter((sel) => {
+            const wrapText = (sel.closest('div') && sel.closest('div').textContent || '');
+            return /payment\s*status/i.test(wrapText) || /status/i.test(sel.id || sel.name || '');
+        });
+        selects.forEach((sel) => {
+            if (sel.dataset.addonStatusBound) return;
+            if (sel.closest('tbody')) return;
+            const existing = new Set(Array.from(sel.options).map((o) => o.value.toLowerCase()));
+            STATUS_OPTIONS.forEach((st) => {
+                if (!existing.has(st.toLowerCase())) {
+                    const opt = document.createElement('option');
+                    opt.value = st;
+                    opt.textContent = st;
+                    sel.appendChild(opt);
+                }
+            });
+            sel.dataset.addonStatusBound = '1';
+        });
+    }
+
+    function upgradeTableStatusDropdowns() {
+        const tables = Array.from(document.querySelectorAll('table')).filter((t) =>
+            /rec\.\s*date/i.test(t.textContent || '') && /bill\s*no/i.test(t.textContent || '')
+        );
+        const overrides = loadMap(STORAGE_KEY);
+        const actor = getCurrentActor();
+
+        tables.forEach((table) => {
+            const headerCells = Array.from(table.querySelectorAll('thead th'));
+            const statusIdx = headerCells.findIndex((th) => /status/i.test((th.textContent || '').trim()));
+            const billNoIdx = headerCells.findIndex((th) => /bill\s*no/i.test((th.textContent || '').trim()));
+            if (statusIdx < 0) return;
+
+            table.querySelectorAll('tbody tr').forEach((tr, rowIndex) => {
+                const cell = tr.cells && tr.cells[statusIdx];
+                if (!cell) return;
+
+                const billNo = (billNoIdx >= 0 && tr.cells[billNoIdx] ? tr.cells[billNoIdx].textContent : '').trim();
+                const rowKey = billNo || `row_${rowIndex}`;
+
+                let dd = cell.querySelector('select.addon-bill-status-dd');
+                if (!dd) {
+                    const rawText = (cell.textContent || '').trim();
+                    const initialValue = overrides[rowKey] || (STATUS_OPTIONS.find((s) => s.toLowerCase() === rawText.toLowerCase()) || 'Submitted');
+
+                    cell.innerHTML = '';
+                    dd = document.createElement('select');
+                    dd.className = 'addon-bill-status-dd border rounded px-2 py-1 text-xs font-medium bg-white cursor-pointer';
+                    dd.dataset.rowKey = rowKey;
+                    dd.dataset.billNo = billNo;
+
+                    const allOpts = Array.from(new Set([initialValue, ...STATUS_OPTIONS]));
+                    allOpts.forEach((st) => {
+                        const opt = document.createElement('option');
+                        opt.value = st;
+                        opt.textContent = st;
+                        dd.appendChild(opt);
+                    });
+                    dd.value = initialValue;
+
+                    dd.addEventListener('change', async () => {
+                        const nextStatus = dd.value;
+                        const map = loadMap(STORAGE_KEY);
+                        map[rowKey] = nextStatus;
+                        saveMap(STORAGE_KEY, map);
+
+                        try {
+                            await fetch('/api/bills/status', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    billNo: dd.dataset.billNo,
+                                    status: nextStatus,
+                                    actor
+                                })
+                            });
+                        } catch (_) {}
+                    });
+
+                    cell.appendChild(dd);
+                } else if (overrides[rowKey] && dd.value !== overrides[rowKey] && document.activeElement !== dd) {
+                    dd.value = overrides[rowKey];
+                }
+            });
+        });
+    }
+
+    function runAddons() {
+        upgradeVendorInputToDropdown();
+        upgradePaymentStatusDropdown();
+        upgradeTableStatusDropdowns();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', runAddons);
+    } else {
+        runAddons();
+    }
+    setInterval(runAddons, 1500);
+})();
+</script>
+<!-- Add-on only (Loop-Free): Vendor Dropdown (Master Admin adds, Normal Admin selects) + Both-Admin Status Dropdown -->
+<script>
+(function () {
+    if (window.__billAddonLoopFreeV2) return;
+    window.__billAddonLoopFreeV2 = true;
+
+    const STATUS_OPTIONS = ['Submitted', 'Process', 'Hold', 'Compliance', 'Payment'];
+    const OVERRIDES_KEY = 'bill_status_overrides_v1';
+    const VENDORS_KEY = 'bill_custom_vendors_v1';
+    let isSyncing = false;
+
+    function getCurrentUser() {
+        try {
+            const raw = localStorage.getItem('currentUser') || localStorage.getItem('loggedInUser') || localStorage.getItem('user');
+            const u = raw ? JSON.parse(raw) : null;
+            if (u) {
+                return {
+                    name: u.name || 'Admin',
+                    email: u.email || '',
+                    role: String(u.role || 'ADMIN').toUpperCase()
+                };
+            }
+        } catch (_) {}
+        return { name: 'Admin', email: '', role: 'ADMIN' };
+    }
+
+    function isMasterAdmin(user) {
+        const r = String((user && user.role) || '').toUpperCase();
+        return r === 'ADMIN' || r === 'MASTER_ADMIN';
+    }
+
+    function loadJSON(key, fallback) {
+        try {
+            const v = JSON.parse(localStorage.getItem(key) || '');
+            return v ?? fallback;
+        } catch (_) {
+            return fallback;
+        }
+    }
+
+    function saveJSON(key, val) {
+        try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
+    }
+
+    function findVendorInput() {
+        const byAttr = document.querySelector(
+            'input[id*="vendor" i], input[name*="vendor" i], input[placeholder*="vendor" i]'
+        );
+        if (byAttr) return byAttr;
+
+        const labels = Array.from(document.querySelectorAll('label'));
+        for (const lbl of labels) {
+            if (/vendor\s*name/i.test(lbl.textContent || '')) {
+                const parent = lbl.parentElement;
+                const inp = parent && parent.querySelector('input');
+                if (inp) return inp;
+            }
+        }
+        return null;
+    }
+
+    function buildVendorSelect(input, master) {
+        let sel = document.getElementById('addonVendorDropdownV2');
+        if (!sel) {
+            sel = document.createElement('select');
+            sel.id = 'addonVendorDropdownV2';
+            sel.className = input.className || 'w-full border rounded px-3 py-2 text-sm bg-white';
+            input.type = 'hidden';
+            input.parentNode.insertBefore(sel, input.nextSibling);
+
+            sel.addEventListener('change', () => {
+                const u = getCurrentUser();
+                if (sel.value === '__ADD_VENDOR__') {
+                    if (!isMasterAdmin(u)) {
+                        sel.value = input.value || '';
+                        alert('Sirf Master Admin naya Vendor Name add kar sakta hai.');
+                        return;
+                    }
+                    const entered = prompt('Enter new Vendor Name:');
+                    if (entered && entered.trim()) {
+                        const clean = entered.trim();
+                        const list = loadJSON(VENDORS_KEY, []);
+                        if (!list.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+                            list.push(clean);
+                            saveJSON(VENDORS_KEY, list);
+                        }
+                        input.value = clean;
+                        refreshVendorOptions(sel, input, isMasterAdmin(u), clean);
+                        input.dispatchEvent(new Event('change', { bubbles: true }));
+                    } else {
+                        sel.value = input.value || '';
+                    }
+                    return;
+                }
+                input.value = sel.value;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+        }
+        refreshVendorOptions(sel, input, master, input.value);
+    }
+
+    function refreshVendorOptions(sel, input, master, selectedVal) {
+        const stored = loadJSON(VENDORS_KEY, []);
+        const stateBills = (window.appState && Array.isArray(window.appState.billTracking))
+            ? window.appState.billTracking.map((b) => b && b.vendor).filter(Boolean)
+            : [];
+        const unique = Array.from(new Set([...stored, ...stateBills].map((s) => String(s).trim()).filter(Boolean)))
+            .sort((a, b) => a.localeCompare(b));
+
+        const prev = selectedVal !== undefined ? selectedVal : input.value;
+        sel.innerHTML = '';
+
+        const ph = document.createElement('option');
+        ph.value = '';
+        ph.textContent = unique.length ? 'Select Vendor Name' : (master ? 'Add Vendor (+)' : 'No Vendor Available');
+        sel.appendChild(ph);
+
+        unique.forEach((name) => {
+            const opt = document.createElement('option');
+            opt.value = name;
+            opt.textContent = name;
+            sel.appendChild(opt);
+        });
+
+        if (prev && !unique.includes(prev)) {
+            const cur = document.createElement('option');
+            cur.value = prev;
+            cur.textContent = prev;
+            sel.appendChild(cur);
+        }
+
+        if (master) {
+            const addOpt = document.createElement('option');
+            addOpt.value = '__ADD_VENDOR__';
+            addOpt.textContent = '+ Add New Vendor (Master Admin)';
+            sel.appendChild(addOpt);
+        }
+
+        sel.value = prev || '';
+    }
+
+    function upgradeFormStatusSelect(master) {
+        const selects = Array.from(document.querySelectorAll('select')).filter((s) => {
+            if (s.id === 'addonVendorDropdownV2' || s.classList.contains('addon-bill-status-v2')) return false;
+            if (s.closest('tbody')) return false;
+            const txt = ((s.closest('div') && s.closest('div').textContent) || '') + ' ' + (s.id || '') + ' ' + (s.name || '');
+            return /payment\s*status|bill\s*status/i.test(txt);
+        });
+
+        selects.forEach((sel) => {
+            const existing = new Set(Array.from(sel.options).map((o) => o.value.toLowerCase()));
+            STATUS_OPTIONS.forEach((st) => {
+                if (!existing.has(st.toLowerCase())) {
+                    const opt = document.createElement('option');
+                    opt.value = st;
+                    opt.textContent = st;
+                    sel.appendChild(opt);
+                }
+            });
+            if (!sel.value) sel.value = 'Submitted';
+        });
+    }
+
+    function upgradeBillTables() {
+        const user = getCurrentUser();
+        const overrides = loadJSON(OVERRIDES_KEY, {});
+        const tables = Array.from(document.querySelectorAll('table')).filter((t) =>
+            /rec\.\s*date/i.test(t.textContent || '') && /bill\s*no/i.test(t.textContent || '')
+        );
+
+        tables.forEach((table) => {
+            const ths = Array.from(table.querySelectorAll('thead th'));
+            const statusIdx = ths.findIndex((th) => /status/i.test((th.textContent || '').trim()));
+            const billIdx = ths.findIndex((th) => /bill\s*no/i.test((th.textContent || '').trim()));
+            if (statusIdx < 0) return;
+
+            Array.from(table.querySelectorAll('tbody tr')).forEach((tr, idx) => {
+                if (tr.children.length === 1 && tr.firstElementChild.hasAttribute('colspan')) return;
+                const td = tr.cells && tr.cells[statusIdx];
+                if (!td) return;
+
+                const billNo = billIdx >= 0 && tr.cells[billIdx] ? tr.cells[billIdx].textContent.trim() : '';
+                const key = billNo || `row_${idx}`;
+                let dd = td.querySelector('select.addon-bill-status-v2');
+
+                if (!dd) {
+                    const raw = (td.textContent || '').trim();
+                    const matched = STATUS_OPTIONS.find((s) => s.toLowerCase() === raw.toLowerCase());
+                    const initial = overrides[key] || matched || 'Submitted';
+
+                    td.textContent = '';
+                    dd = document.createElement('select');
+                    dd.className = 'addon-bill-status-v2 border rounded px-2 py-1 text-xs font-semibold bg-white cursor-pointer';
+                    dd.dataset.key = key;
+                    dd.dataset.billNo = billNo;
+
+                    Array.from(new Set([initial, ...STATUS_OPTIONS])).forEach((st) => {
+                        const opt = document.createElement('option');
+                        opt.value = st;
+                        opt.textContent = st;
+                        dd.appendChild(opt);
+                    });
+                    dd.value = initial;
+
+                    dd.addEventListener('change', async () => {
+                        const nextVal = dd.value;
+                        const map = loadJSON(OVERRIDES_KEY, {});
+                        map[key] = nextVal;
+                        saveJSON(OVERRIDES_KEY, map);
+
+                        try {
+                            await fetch('/api/bills/status', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    billNo: dd.dataset.billNo || undefined,
+                                    status: nextVal,
+                                    actor: getCurrentUser()
+                                })
+                            });
+                        } catch (_) {}
+                    });
+
+                    td.appendChild(dd);
+                } else if (document.activeElement !== dd && overrides[key] && dd.value !== overrides[key]) {
+                    dd.value = overrides[key];
+                }
+            });
+        });
+    }
+
+    function runOnce() {
+        if (isSyncing) return;
+        isSyncing = true;
+        try {
+            const user = getCurrentUser();
+            const master = isMasterAdmin(user);
+            const vendorInput = findVendorInput();
+            if (vendorInput) buildVendorSelect(vendorInput, master);
+            upgradeFormStatusSelect(master);
+            upgradeBillTables();
+        } finally {
+            isSyncing = false;
+        }
+    }
+
+    function attachObserversOnce() {
+        ['adminBillTable', 'userBillTable'].forEach((id) => {
+            const tbody = document.getElementById(id);
+            if (!tbody || tbody.dataset.v2Observed) return;
+            tbody.dataset.v2Observed = '1';
+            new MutationObserver(() => {
+                if (!isSyncing) requestAnimationFrame(runOnce);
+            }).observe(tbody, { childList: true });
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => { runOnce(); attachObserversOnce(); });
+    } else {
+        runOnce();
+        attachObserversOnce();
+    }
+    window.addEventListener('hashchange', () => { runOnce(); attachObserversOnce(); });
+})();
+</script>
+<!-- Add-on only (Loop-Free): Master Admin Vendor Add + Bill Status Update + Date-wise Bill Export -->
+<script>
+(function () {
+    if (window.__billVendorExportAddonV3) return;
+    window.__billVendorExportAddonV3 = true;
+
+    const STATUS_OPTIONS = ['Submitted', 'Process', 'Hold', 'Compliance', 'Payment'];
+    const VENDORS_KEY = 'bill_vendors_v3';
+    const STATUS_MAP_KEY = 'bill_status_map_v3';
+
+    let busy = false;
+    let vendorsCache = null;
+
+    function readJSON(key, fallback) {
+        try {
+            const raw = localStorage.getItem(key);
+            return raw ? JSON.parse(raw) : fallback;
+        } catch (_) {
+            return fallback;
+        }
+    }
+
+    function writeJSON(key, val) {
+        try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
+    }
+
+    function getUser() {
+        try {
+            const raw = localStorage.getItem('stockFlowUser') || localStorage.getItem('currentUser') || localStorage.getItem('loggedInUser') || localStorage.getItem('user');
+            const u = raw ? JSON.parse(raw) : null;
+            if (u) {
+                return {
+                    name: u.name || 'Admin',
+                    email: u.email || '',
+                    role: String(u.role || 'ADMIN').toUpperCase()
+                };
+            }
+        } catch (_) {}
+        return { name: 'Admin', email: '', role: 'ADMIN' };
+    }
+
+    function isMaster(user) {
+        const r = String((user && user.role) || '').toUpperCase();
+        return r === 'ADMIN' || r === 'MASTER_ADMIN';
+    }
+
+    function getVendorsList() {
+        if (Array.isArray(vendorsCache)) return vendorsCache;
+        const localList = readJSON(VENDORS_KEY, []);
+        const stateBills = (window.appState && Array.isArray(window.appState.billTracking))
+            ? window.appState.billTracking.map((b) => b && b.vendor).filter(Boolean)
+            : [];
+        vendorsCache = Array.from(new Set([...localList, ...stateBills].map((x) => String(x).trim()).filter(Boolean)))
+            .sort((a, b) => a.localeCompare(b));
+        return vendorsCache;
+    }
+
+    async function loadVendorsFromServerOnce() {
+        try {
+            const res = await fetch('/api/vendors');
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data && Array.isArray(data.vendors)) {
+                const merged = Array.from(new Set([
+                    ...getVendorsList(),
+                    ...data.vendors.map((x) => String(x).trim()).filter(Boolean)
+                ])).sort((a, b) => a.localeCompare(b));
+                vendorsCache = merged;
+                writeJSON(VENDORS_KEY, merged);
+                syncAllVendorSelects();
+            }
+        } catch (_) {}
+    }
+
+    function populateVendorOptions(sel, selectedVal, includeAddOption) {
+        const list = getVendorsList();
+        const prev = selectedVal || '';
+        sel.innerHTML = '';
+
+        const ph = document.createElement('option');
+        ph.value = '';
+        ph.textContent = list.length ? 'Select Vendor' : 'No Vendor Added';
+        sel.appendChild(ph);
+
+        list.forEach((v) => {
+            const opt = document.createElement('option');
+            opt.value = v;
+            opt.textContent = v;
+            sel.appendChild(opt);
+        });
+
+        if (prev && !list.includes(prev)) {
+            const cur = document.createElement('option');
+            cur.value = prev;
+            cur.textContent = prev;
+            sel.appendChild(cur);
+        }
+
+        if (includeAddOption) {
+            const addOpt = document.createElement('option');
+            addOpt.value = '__ADD_NEW_VENDOR__';
+            addOpt.textContent = '+ Add New Vendor';
+            sel.appendChild(addOpt);
+        }
+
+        sel.value = prev;
+    }
+
+    function syncAllVendorSelects() {
+        const user = getUser();
+        const master = isMaster(user);
+
+        [
+            ['addonFormVendorSelectAdminV3', document.getElementById('billVendor')],
+            ['addonFormVendorSelectUserV3', document.getElementById('userBillVendor')]
+        ].forEach(([selId, inp]) => {
+            const s = document.getElementById(selId);
+            if (s && inp) populateVendorOptions(s, inp.value, master);
+        });
+    }
+
+    function setupVendorFormDropdown() {
+        const targets = [
+            document.getElementById('billVendor'),
+            document.getElementById('userBillVendor')
+        ].filter(Boolean);
+
+        if (!targets.length) return;
+
+        const user = getUser();
+        const master = isMaster(user);
+
+        targets.forEach((input, idx) => {
+            const selectId = idx === 0 ? 'addonFormVendorSelectAdminV3' : 'addonFormVendorSelectUserV3';
+            let sel = document.getElementById(selectId);
+
+            if (!sel) {
+                sel = document.createElement('select');
+                sel.id = selectId;
+                sel.className = input.className || 'w-full border rounded p-2 text-xs bg-white';
+                input.type = 'hidden';
+                input.insertAdjacentElement('afterend', sel);
+
+                sel.addEventListener('change', async () => {
+                    const u = getUser();
+                    if (sel.value === '__ADD_NEW_VENDOR__') {
+                        if (!isMaster(u)) {
+                            sel.value = input.value || '';
+                            alert('Sirf Master Admin naya Vendor add kar sakta hai.');
+                            return;
+                        }
+                        const name = prompt('Enter new Vendor Name:');
+                        if (!name || !name.trim()) {
+                            sel.value = input.value || '';
+                            return;
+                        }
+                        const clean = name.trim();
+                        const next = Array.from(new Set([...getVendorsList(), clean])).sort((a, b) => a.localeCompare(b));
+                        vendorsCache = next;
+                        writeJSON(VENDORS_KEY, next);
+                        input.value = clean;
+                        input.dispatchEvent(new Event('input', { bubbles: true }));
+                        input.dispatchEvent(new Event('change', { bubbles: true }));
+                        syncAllVendorSelects();
+
+                        try {
+                            await fetch('/api/vendors/add', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ name: clean, actor: u })
+                            });
+                        } catch (_) {}
+                        return;
+                    }
+
+                    input.value = sel.value;
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                });
+            }
+
+            populateVendorOptions(sel, input.value, master);
+        });
+    }
+
+    function setupFormStatusOptions() {
+        document.querySelectorAll('select').forEach((sel) => {
+            if (
+                sel.id === 'addonFormVendorSelectAdminV3' ||
+                sel.id === 'addonFormVendorSelectUserV3' ||
+                sel.classList.contains('addon-row-status-v3')
+            ) return;
+            if (sel.closest('tbody')) return;
+            const label = ((sel.closest('div') && sel.closest('div').textContent) || '') + ' ' + (sel.id || '') + ' ' + (sel.name || '');
+            if (!/payment\s*status|bill\s*status/i.test(label)) return;
+
+            const have = new Set(Array.from(sel.options).map((o) => o.value.toLowerCase()));
+            STATUS_OPTIONS.forEach((st) => {
+                if (!have.has(st.toLowerCase())) {
+                    const opt = document.createElement('option');
+                    opt.value = st;
+                    opt.textContent = st;
+                    sel.appendChild(opt);
+                }
+            });
+        });
+    }
+
+    function setupBillTables() {
+        const statusMap = readJSON(STATUS_MAP_KEY, {});
+
+        const tables = Array.from(document.querySelectorAll('table')).filter((t) =>
+            /rec\.\s*date|received\s*date/i.test(t.textContent || '') && /bill\s*no/i.test(t.textContent || '')
+        );
+
+        tables.forEach((table) => {
+            const ths = Array.from(table.querySelectorAll('thead th'));
+            const billIdx = ths.findIndex((th) => /bill\s*no/i.test((th.textContent || '').trim()));
+            const statusIdx = ths.findIndex((th) => /status/i.test((th.textContent || '').trim()));
+
+            Array.from(table.querySelectorAll('tbody tr')).forEach((tr, idx) => {
+                if (tr.children.length === 1 && tr.firstElementChild.hasAttribute('colspan')) return;
+
+                const billNo = billIdx >= 0 && tr.cells[billIdx] ? tr.cells[billIdx].textContent.trim() : '';
+                const key = billNo || `row_${idx}`;
+
+                if (statusIdx >= 0 && tr.cells[statusIdx]) {
+                    const sCell = tr.cells[statusIdx];
+                    let sSel = sCell.querySelector('select.addon-row-status-v3');
+                    if (!sSel) {
+                        const rawStatus = (sCell.textContent || '').trim();
+                        const matched = STATUS_OPTIONS.find((s) => s.toLowerCase() === rawStatus.toLowerCase());
+                        const initialStatus = statusMap[key] || matched || 'Submitted';
+
+                        sCell.textContent = '';
+                        sSel = document.createElement('select');
+                        sSel.className = 'addon-row-status-v3 border rounded px-2 py-1 text-xs font-semibold bg-white cursor-pointer';
+                        sSel.dataset.key = key;
+                        sSel.dataset.billNo = billNo;
+
+                        Array.from(new Set([initialStatus, ...STATUS_OPTIONS])).forEach((st) => {
+                            const opt = document.createElement('option');
+                            opt.value = st;
+                            opt.textContent = st;
+                            sSel.appendChild(opt);
+                        });
+                        sSel.value = initialStatus;
+
+                        sSel.addEventListener('change', async () => {
+                            const nextStatus = sSel.value;
+                            const sm = readJSON(STATUS_MAP_KEY, {});
+                            sm[key] = nextStatus;
+                            writeJSON(STATUS_MAP_KEY, sm);
+
+                            try {
+                                await fetch('/api/bills/status', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                        billNo: billNo || undefined,
+                                        status: nextStatus,
+                                        actor: getUser()
+                                    })
+                                });
+                            } catch (_) {}
+                        });
+
+                        sCell.appendChild(sSel);
+                    } else if (document.activeElement !== sSel && statusMap[key] && sSel.value !== statusMap[key]) {
+                        sSel.value = statusMap[key];
+                    }
+                }
+            });
+        });
+    }
+
+    function normalizeDateISO(str) {
+        const s = String(str || '').trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+        const m = s.match(/^(\d{2})[\/\-](\d{2})[\/\-](\d{4})$/);
+        return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+    }
+
+    function setupDateExportBar() {
+        const tables = Array.from(document.querySelectorAll('table')).filter((t) =>
+            /rec\.\s*date|received\s*date/i.test(t.textContent || '') && /bill\s*no/i.test(t.textContent || '')
+        );
+
+        tables.forEach((table, tIdx) => {
+            const wrapper = table.parentElement;
+            if (!wrapper || wrapper.dataset.v3ExportBar) return;
+            wrapper.dataset.v3ExportBar = '1';
+
+            const bar = document.createElement('div');
+            bar.className = 'flex flex-wrap items-center gap-2 mb-2 px-1';
+            bar.innerHTML = `
+                <label class="text-[11px] font-bold uppercase text-gray-600">From:</label>
+                <input type="date" class="addon-bill-from border rounded px-2 py-1 text-xs bg-white">
+                <label class="text-[11px] font-bold uppercase text-gray-600">To:</label>
+                <input type="date" class="addon-bill-to border rounded px-2 py-1 text-xs bg-white">
+                <select class="addon-bill-filter border rounded px-2 py-1 text-xs bg-white">
+                    <option value="ALL">All Status</option>
+                    ${STATUS_OPTIONS.map((o) => `<option value="${o}">${o}</option>`).join('')}
+                </select>
+                <button type="button" class="addon-bill-apply bg-gray-800 text-white text-xs font-semibold px-3 py-1 rounded">Filter</button>
+                <button type="button" class="addon-bill-export bg-blue-600 text-white text-xs font-semibold px-3 py-1 rounded">Export CSV</button>
+            `;
+            wrapper.parentNode.insertBefore(bar, wrapper);
+
+            const fromInp = bar.querySelector('.addon-bill-from');
+            const toInp = bar.querySelector('.addon-bill-to');
+            const statusSel = bar.querySelector('.addon-bill-filter');
+
+            function getFilteredRows() {
+                const fromVal = fromInp.value;
+                const toVal = toInp.value;
+                const stVal = statusSel.value;
+                const ths = Array.from(table.querySelectorAll('thead th'));
+                const recIdx = ths.findIndex((th) => /rec\.\s*date|received\s*date/i.test(th.textContent || ''));
+                const statusIdx = ths.findIndex((th) => /status/i.test(th.textContent || ''));
+
+                return Array.from(table.querySelectorAll('tbody tr')).filter((tr) => {
+                    if (tr.children.length === 1 && tr.firstElementChild.hasAttribute('colspan')) return false;
+                    const recRaw = recIdx >= 0 && tr.cells[recIdx] ? tr.cells[recIdx].textContent : '';
+                    const iso = normalizeDateISO(recRaw);
+                    if (fromVal && (!iso || iso < fromVal)) return false;
+                    if (toVal && (!iso || iso > toVal)) return false;
+
+                    const stCell = statusIdx >= 0 && tr.cells[statusIdx] ? tr.cells[statusIdx] : null;
+                    const stDD = stCell && stCell.querySelector('select');
+                    const rowStatus = (stDD ? stDD.value : (stCell ? stCell.textContent : '')).trim();
+                    if (stVal !== 'ALL' && rowStatus.toLowerCase() !== stVal.toLowerCase()) return false;
+                    return true;
+                });
+            }
+
+            function applyFilter() {
+                const matched = new Set(getFilteredRows());
+                Array.from(table.querySelectorAll('tbody tr')).forEach((tr) => {
+                    if (tr.children.length === 1 && tr.firstElementChild.hasAttribute('colspan')) return;
+                    tr.style.display = matched.has(tr) ? '' : 'none';
+                });
+            }
+
+            bar.querySelector('.addon-bill-apply').addEventListener('click', applyFilter);
+            statusSel.addEventListener('change', applyFilter);
+
+            bar.querySelector('.addon-bill-export').addEventListener('click', () => {
+                const rows = getFilteredRows();
+                const headers = Array.from(table.querySelectorAll('thead th')).map((th) =>
+                    `"${String(th.textContent || '').trim().replace(/"/g, '""')}"`
+                );
+                const lines = [headers.join(',')];
+
+                rows.forEach((tr) => {
+                    const vals = Array.from(tr.cells).map((td) => {
+                        const sel = td.querySelector('select');
+                        const txt = sel ? sel.value : (td.textContent || '').trim();
+                        return `"${String(txt).replace(/(\r\n|\n|\r)/g, ' ').replace(/"/g, '""')}"`;
+                    });
+                    lines.push(vals.join(','));
+                });
+
+                const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `bill_tracking_${fromInp.value || 'all'}_to_${toInp.value || 'all'}_${tIdx + 1}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+            });
+        });
+    }
+
+    function runOnce() {
+        if (busy) return;
+        busy = true;
+        try {
+            setupVendorFormDropdown();
+            setupFormStatusOptions();
+            setupBillTables();
+            setupDateExportBar();
+        } finally {
+            busy = false;
+        }
+    }
+
+    function observeTables() {
+        ['adminBillTable', 'userBillTable'].forEach((id) => {
+            const tbody = document.getElementById(id);
+            if (!tbody || tbody.dataset.v3Obs) return;
+            tbody.dataset.v3Obs = '1';
+            new MutationObserver(() => {
+                if (!busy) requestAnimationFrame(runOnce);
+            }).observe(tbody, { childList: true });
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => { runOnce(); observeTables(); loadVendorsFromServerOnce(); });
+    } else {
+        runOnce();
+        observeTables();
+        loadVendorsFromServerOnce();
+    }
+    window.addEventListener('hashchange', () => { runOnce(); observeTables(); });
+})();
+</script>
 </body>
 </html>
