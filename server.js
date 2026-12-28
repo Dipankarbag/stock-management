@@ -11,6 +11,7 @@ app.use(cors());
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
+
 // A-to-Z Normal Admin Activity Logger Middleware (add after app.use(express.json(...)))
 app.use((req, res, next) => {
     const isTrackedMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
@@ -31,6 +32,7 @@ app.use((req, res, next) => {
         if (body.userId) summaryParts.push(`User:${body.userId}`);
         if (body.role) summaryParts.push(`Role:${body.role}`);
         if (body.id) summaryParts.push(`ID:${body.id}`);
+        if (body.passNo) summaryParts.push(`PassNo:${body.passNo}`);
         if (body.itemId) summaryParts.push(`Item:${body.itemId}`);
         if (body.qty) summaryParts.push(`Qty:${body.qty}`);
         if (body.trackingNo) summaryParts.push(`Tracking:${body.trackingNo}`);
@@ -49,7 +51,7 @@ app.use((req, res, next) => {
     next();
 });
 
-// Update / Replace GET /api/audit-logs to support optional ?role= filter
+// Single authoritative GET /api/audit-logs (supports optional ?role= filter, latest first)
 app.get('/api/audit-logs', async (req, res) => {
     try {
         const roleFilter = String(req.query.role || '').toUpperCase();
@@ -65,13 +67,14 @@ app.get('/api/audit-logs', async (req, res) => {
             query += ` WHERE UPPER(actor_role) IN ('ADMIN', 'MASTER_ADMIN')`;
         }
 
-        query += ` ORDER BY created_at DESC LIMIT 1000`;
+        query += ` ORDER BY created_at DESC, id DESC LIMIT 1000`;
         const result = await db.query(query, params);
         res.json({ success: true, logs: result.rows });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
 });
+
 app.use(express.static(__dirname));
 
 const uploadDir = path.join(__dirname, 'uploads');
@@ -108,6 +111,7 @@ function sendAutoEmail(toEmail, subject, message) {
         }
     });
 }
+
 // Add-on only: Format "Issued Items List" emails as Excel-style All Borders HTML table without changing old code
 (function () {
     const origSendMail = transporter.sendMail.bind(transporter);
@@ -361,6 +365,8 @@ async function initDB() {
             );
         `);
 
+        await db.query(`ALTER TABLE gate_pass ADD COLUMN IF NOT EXISTS pass_no VARCHAR(100);`).catch(() => {});
+
         const adminCheck = await db.query("SELECT * FROM users WHERE role = 'ADMIN'");
         if (adminCheck.rows.length === 0) {
             await db.query(`
@@ -424,7 +430,7 @@ app.get('/api/state', async (req, res) => {
     }
 });
 
-// Safe date parser for read-only date-wise report filtering (supports ISO, YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY, locale timestamps)
+// Safe date parser for read-only date-wise report filtering
 function parseReportDateISO(value) {
     if (!value) return null;
     const raw = String(value).trim();
@@ -511,7 +517,7 @@ app.get('/api/reports/gate-pass', async (req, res) => {
                 return false;
             }
             if (searchFilter) {
-                const hay = `${row.id || ''} ${row.location || ''} ${row.description || ''} ${row.item_no || ''} ${row.requester || ''} ${row.receiver_mobile || ''} ${row.security || ''} ${row.approval || ''}`.toLowerCase();
+                const hay = `${row.id || ''} ${row.pass_no || ''} ${row.location || ''} ${row.description || ''} ${row.item_no || ''} ${row.requester || ''} ${row.receiver_mobile || ''} ${row.security || ''} ${row.approval || ''}`.toLowerCase();
                 if (!hay.includes(searchFilter)) return false;
             }
             if (!fromDate && !toDate) return true;
@@ -710,21 +716,6 @@ app.post('/api/users/role', async (req, res) => {
         }
         await logAuditAction(actor, 'ROLE_UPDATE', `User ${userId} role changed to ${role}`);
         res.json({ success: true, user: result.rows[0] });
-    } catch (err) {
-        res.status(500).json({ success: false, error: err.message });
-    }
-});
-
-// Master Admin Real Date/Time Audit Logs API
-app.get('/api/audit-logs', async (req, res) => {
-    try {
-        const result = await db.query(
-            `SELECT id, actor_name, actor_email, actor_role, action_type, details, created_at
-             FROM admin_audit_logs
-             ORDER BY created_at DESC
-             LIMIT 500`
-        );
-        res.json({ success: true, logs: result.rows });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -1009,6 +1000,92 @@ app.delete('/api/bills/delete/:id', async (req, res) => {
     }
 });
 
+// Add-on only: Persist bill status updates from both Admin & Normal Admin
+app.post('/api/bills/status', async (req, res) => {
+    const { id, billNo, status, actor } = req.body;
+    if (!status || (!billNo && !id)) {
+        return res.status(400).json({ success: false, message: 'billNo (or id) and status required' });
+    }
+    try {
+        let result;
+        if (billNo) {
+            result = await db.query(
+                'UPDATE bill_tracking SET status = $1 WHERE LOWER(bill_no) = LOWER($2) RETURNING *;',
+                [String(status), String(billNo).trim()]
+            );
+        }
+        if ((!result || !result.rows || result.rows.length === 0) && id) {
+            result = await db.query(
+                'UPDATE bill_tracking SET status = $1 WHERE id = $2 RETURNING *;',
+                [String(status), String(id).trim()]
+            );
+        }
+        const label = billNo || id;
+        await logAuditAction(actor, 'BILL_STATUS', `Bill ${label} status -> ${status}`);
+        res.json({ success: true, bill: (result && result.rows && result.rows[0]) || null });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// Add-on only: Master Admin vendor list + Normal Admin bill vendor update
+app.get('/api/vendors', async (req, res) => {
+    try {
+        await db.query(`CREATE TABLE IF NOT EXISTS bill_vendors (id SERIAL PRIMARY KEY, name VARCHAR(150) UNIQUE NOT NULL)`);
+        const r = await db.query('SELECT name FROM bill_vendors ORDER BY name ASC');
+        res.json({ success: true, vendors: r.rows.map((x) => x.name) });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/vendors/add', async (req, res) => {
+    const { name, actor } = req.body;
+    const role = String((actor && actor.role) || '').toUpperCase();
+    if (!['ADMIN', 'MASTER_ADMIN'].includes(role)) {
+        return res.status(403).json({ success: false, message: 'Only Master Admin can add vendors' });
+    }
+    if (!name || !String(name).trim()) {
+        return res.status(400).json({ success: false, message: 'Vendor name required' });
+    }
+    try {
+        const clean = String(name).trim();
+        await db.query('CREATE TABLE IF NOT EXISTS bill_vendors (id SERIAL PRIMARY KEY, name VARCHAR(150) UNIQUE NOT NULL)');
+        await db.query('INSERT INTO bill_vendors (name) VALUES ($1) ON CONFLICT (name) DO NOTHING', [clean]);
+        await logAuditAction(actor, 'VENDOR_ADD', `Added vendor: ${clean}`);
+        res.json({ success: true, vendor: clean });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/bills/update', async (req, res) => {
+    const { id, billNo, vendor, actor } = req.body;
+    if ((!billNo && !id) || !vendor) {
+        return res.status(400).json({ success: false, message: 'billNo (or id) and vendor required' });
+    }
+    try {
+        let result;
+        if (billNo) {
+            result = await db.query(
+                'UPDATE bill_tracking SET vendor = $1 WHERE LOWER(bill_no) = LOWER($2) RETURNING *;',
+                [String(vendor).trim(), String(billNo).trim()]
+            );
+        }
+        if ((!result || !result.rows || result.rows.length === 0) && id) {
+            result = await db.query(
+                'UPDATE bill_tracking SET vendor = $1 WHERE id = $2 RETURNING *;',
+                [String(vendor).trim(), String(id).trim()]
+            );
+        }
+        const label = billNo || id;
+        await logAuditAction(actor, 'BILL_VENDOR_UPDATE', `Bill ${label} vendor -> ${vendor}`);
+        res.json({ success: true, bill: (result && result.rows && result.rows[0]) || null });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 app.post('/api/inward/add', async (req, res) => {
     const { id, gateNo, desc, qty, party, docNo, mode, receiver, photo, timestamp } = req.body;
     try {
@@ -1047,7 +1124,7 @@ app.delete('/api/inward/delete/:id', async (req, res) => {
 });
 
 app.post('/api/gatepass/add', async (req, res) => {
-    const { id, type, location, desc, qty, itemNo, requester, receiverMobile, security, photo, approval } = req.body;
+    const { id, type, location, desc, qty, itemNo, requester, receiverMobile, security, photo, approval, passNo, uniqueNo } = req.body;
     try {
         let savedPhotoPath = photo;
         if (photo && typeof photo === 'string' && photo.startsWith('data:image')) {
@@ -1060,12 +1137,13 @@ app.post('/api/gatepass/add', async (req, res) => {
                 savedPhotoPath = `/uploads/${fileName}`;
             }
         }
+        const finalPassNo = passNo || uniqueNo || null;
         const query = `
-            INSERT INTO gate_pass (id, type, location, description, qty, item_no, requester, receiver_mobile, security, photo, approval)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            INSERT INTO gate_pass (id, type, location, description, qty, item_no, requester, receiver_mobile, security, photo, approval, pass_no)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             RETURNING *;
         `;
-        const values = [id || `GP-${Math.floor(1000+Math.random()*9000)}`, type, location, desc, qty, itemNo, requester, receiverMobile, security, savedPhotoPath, approval];
+        const values = [id || `GP-${Math.floor(1000+Math.random()*9000)}`, type, location, desc, qty, itemNo, requester, receiverMobile, security, savedPhotoPath, approval, finalPassNo];
         const result = await db.query(query, values);
         res.json({ success: true, gatePass: result.rows[0] });
     } catch (err) {
@@ -1251,6 +1329,43 @@ app.delete('/api/orders/delete/:orderId', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 5000;
+
+// Add-on only: Direct CSV export routes for Bill Tracking, Material Inward & Gate Pass
+app.get('/api/reports/bills/export', async (req, res) => {
+    try {
+        const fromDate = String(req.query.from || '').trim();
+        const toDate = String(req.query.to || '').trim();
+        const statusFilter = String(req.query.status || 'ALL').trim().toUpperCase();
+
+        const result = await db.query('SELECT * FROM bill_tracking ORDER BY id DESC');
+        const rows = (result.rows || []).filter((row) => {
+            if (statusFilter && statusFilter !== 'ALL' && String(row.status || '').toUpperCase() !== statusFilter) return false;
+            if (!fromDate && !toDate) return true;
+            const rowISO = parseReportDateISO(row.rec_date || row.bill_date);
+            if (!rowISO) return false;
+            if (fromDate && rowISO < fromDate) return false;
+            if (toDate && rowISO > toDate) return false;
+            return true;
+        });
+
+        const headers = ['Rec. Date', 'Vendor', 'Handover', 'Bill No', 'Bill Date', 'Amount', 'Remark', 'Status', 'Mode'];
+        const csvLines = [
+            headers.map((h) => `"${h}"`).join(','),
+            ...rows.map((b) =>
+                [b.rec_date, b.vendor, b.handover, b.bill_no, b.bill_date, b.amount, b.remark, b.status, b.mode]
+                    .map((v) => `"${String(v ?? '').replace(/(\r\n|\n|\r)/g, ' ').replace(/"/g, '""')}"`)
+                    .join(',')
+            )
+        ];
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="bill_tracking_report.csv"');
+        res.send('\uFEFF' + csvLines.join('\r\n'));
+    } catch (err) {
+        res.status(500).send('Export failed: ' + err.message);
+    }
+});
+
 // Add-on only: Direct CSV export routes for Material Inward & Gate Pass
 app.get('/api/reports/material-inward/export', async (req, res) => {
     try {
@@ -1303,7 +1418,7 @@ app.get('/api/reports/gate-pass/export', async (req, res) => {
         const rows = (result.rows || []).filter((row) => {
             if (typeFilter && typeFilter !== 'ALL' && String(row.type || '').toUpperCase() !== typeFilter) return false;
             if (searchFilter) {
-                const hay = `${row.id || ''} ${row.location || ''} ${row.description || ''} ${row.item_no || ''} ${row.requester || ''} ${row.receiver_mobile || ''} ${row.security || ''} ${row.approval || ''}`.toLowerCase();
+                const hay = `${row.id || ''} ${row.pass_no || ''} ${row.location || ''} ${row.description || ''} ${row.item_no || ''} ${row.requester || ''} ${row.receiver_mobile || ''} ${row.security || ''} ${row.approval || ''}`.toLowerCase();
                 if (!hay.includes(searchFilter)) return false;
             }
             if (!fromDate && !toDate) return true;
@@ -1314,11 +1429,11 @@ app.get('/api/reports/gate-pass/export', async (req, res) => {
             return true;
         });
 
-        const headers = ['Type', 'Location', 'Description', 'Qty', 'Item No', 'Requester', 'Receiver & Mobile', 'Security', 'Approval', 'Timestamp'];
+        const headers = ['Pass No', 'Type', 'Location', 'Description', 'Qty', 'Item No', 'Requester', 'Receiver & Mobile', 'Security', 'Approval', 'Timestamp'];
         const csvLines = [
             headers.map((h) => `"${h}"`).join(','),
             ...rows.map((g) =>
-                [g.type, g.location, g.description, g.qty, g.item_no, g.requester, g.receiver_mobile, g.security, g.approval, g.timestamp || g.created_at || g.date || '']
+                [g.pass_no || g.id, g.type, g.location, g.description, g.qty, g.item_no, g.requester, g.receiver_mobile, g.security, g.approval, g.timestamp || g.created_at || g.date || '']
                     .map((v) => `"${String(v ?? '').replace(/(\r\n|\n|\r)/g, ' ').replace(/"/g, '""')}"`)
                     .join(',')
             )
@@ -1331,6 +1446,7 @@ app.get('/api/reports/gate-pass/export', async (req, res) => {
         res.status(500).send('Export failed: ' + err.message);
     }
 });
+
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
 });
