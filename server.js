@@ -1003,6 +1003,10 @@ app.delete('/api/bills/delete/:id', async (req, res) => {
 // Add-on only: Persist bill status updates from both Admin & Normal Admin
 app.post('/api/bills/status', async (req, res) => {
     const { id, billNo, status, actor } = req.body;
+    const role = String((actor && actor.role) || '').toUpperCase();
+    if (!['ADMIN', 'MASTER_ADMIN', 'NORMAL_ADMIN', 'SUB_ADMIN'].includes(role)) {
+        return res.status(403).json({ success: false, message: 'Only Admin or Normal Admin can change payment status' });
+    }
     if (!status || (!billNo && !id)) {
         return res.status(400).json({ success: false, message: 'billNo (or id) and status required' });
     }
@@ -1023,6 +1027,17 @@ app.post('/api/bills/status', async (req, res) => {
         const label = billNo || id;
         await logAuditAction(actor, 'BILL_STATUS', `Bill ${label} status -> ${status}`);
         res.json({ success: true, bill: (result && result.rows && result.rows[0]) || null });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// Add-on only: Alias for /api/bills/vendors so 404 on stock.html is resolved without changing old code
+app.get('/api/bills/vendors', async (req, res) => {
+    try {
+        await db.query(`CREATE TABLE IF NOT EXISTS bill_vendors (id SERIAL PRIMARY KEY, name VARCHAR(150) UNIQUE NOT NULL)`);
+        const r = await db.query('SELECT name FROM bill_vendors ORDER BY name ASC');
+        res.json({ success: true, vendors: r.rows.map((x) => x.name) });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
@@ -1450,3 +1465,6 @@ app.get('/api/reports/gate-pass/export', async (req, res) => {
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
 });
+```[cite: 12]
+
+Server restart karke `stock.html` ko `Ctrl + Shift + R` se hard-refresh kar lein — `api/bills/vendors` ka `404` error hat jaayega[cite: 12].
